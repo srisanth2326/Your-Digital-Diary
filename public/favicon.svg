@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#e8dccb"/>
+  <!-- Soft shadow -->
+  <rect x="14" y="10" width="40" height="48" rx="5" fill="#2b1e14" opacity="0.18"/>
+  <!-- Book pages peeking right -->
+  <rect x="14" y="8" width="38" height="46" rx="4" fill="#f7f0e1"/>
+  <!-- Cover -->
+  <rect x="12" y="7" width="38" height="48" rx="4" fill="#6b232a"/>
+  <!-- Spine sheen -->
+  <rect x="12" y="7" width="7" height="48" rx="3" fill="#47151a"/>
+  <!-- Debossed frame -->
+  <rect x="21" y="12" width="20" height="38" rx="2" stroke="#d8b989" stroke-width="0.9" opacity="0.5"/>
+  <!-- Elastic band -->
+  <rect x="41" y="7" width="4.5" height="48" fill="#241215" opacity="0.9"/>
+  <!-- Ribbon bookmark -->
+  <path d="M27 55V61L30 58.6L33 61V55H27Z" fill="#c79e5e"/>
+  <!-- Embossed sparkle mark -->
+  <path d="M31 25L32.4 29.1L36.5 30.5L32.4 31.9L31 36L29.6 31.9L25.5 30.5L29.6 29.1L31 25Z" fill="#eed6ac"/>
+</svg>
