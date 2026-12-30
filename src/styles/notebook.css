@@ -473,10 +473,39 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding-bottom: 6px;
   margin-bottom: 10px;
   border-bottom: 1px solid rgba(114, 92, 68, 0.2);
   flex-shrink: 0;
+}
+
+.flip-page-header-left {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+
+.page-add-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(98, 78, 61, 0.28);
+  background: rgba(255, 253, 248, 0.9);
+  color: var(--ink-primary);
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s var(--ease-soft), border-color 0.14s var(--ease-soft);
+}
+
+.page-add-inline-btn:hover {
+  background: #fffdf8;
+  border-color: var(--cover-base);
 }
 
 .flip-page-label {
@@ -496,8 +525,15 @@
   margin-top: auto;
   padding-top: 6px;
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
   flex-shrink: 0;
+}
+
+.flip-page-foot-num {
+  font-size: 0.68rem;
+  color: var(--ink-muted);
+  opacity: 0.72;
 }
 
 .flip-corner-cue {
@@ -547,11 +583,26 @@
 .page-grid-1 {
   grid-template-columns: 1fr;
   grid-template-rows: 1fr;
+  place-items: stretch;
+}
+
+.page-grid-1 .grid-tile {
+  padding: 10px;
 }
 
 .page-grid-2 {
   grid-template-columns: 1fr;
   grid-template-rows: 1fr 1fr;
+}
+
+/* 3 photos: 1 large featured on top, 2 smaller side by side below */
+.page-grid-3 {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1.25fr 1fr;
+}
+
+.page-grid-3 .grid-tile.is-featured {
+  grid-column: 1 / -1;
 }
 
 .page-grid-4 {

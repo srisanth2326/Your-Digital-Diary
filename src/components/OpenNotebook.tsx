@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FilePlus2 } from 'lucide-react';
 import { coverCssVars } from '../colors';
-import type { CoverTheme, DiaryEntry } from '../types';
+import type { CoverTheme, DiaryEntry, DiaryPage } from '../types';
 import { DiaryFlipBook, type DiaryFlipBookHandle, type FlipStatus } from './DiaryFlipBook';
 
 interface OpenNotebookProps {
   theme: CoverTheme;
+  pages: DiaryPage[];
   entries: DiaryEntry[];
   targetPageRef: React.MutableRefObject<number | null>;
   canTurnByKeyboard: boolean;
-  onAddNew: () => void;
+  onAddToPage: (pageId: string, isReadyNewPage?: boolean) => void;
+  onNewPage: () => void;
+  onRemoveEmptyPage: (pageId: string) => void;
   onZoom: (src: string, entry: DiaryEntry) => void;
   onEdit: (entry: DiaryEntry) => void;
   onDelete: (entry: DiaryEntry) => void;
@@ -17,10 +20,13 @@ interface OpenNotebookProps {
 
 export function OpenNotebook({
   theme,
+  pages,
   entries,
   targetPageRef,
   canTurnByKeyboard,
-  onAddNew,
+  onAddToPage,
+  onNewPage,
+  onRemoveEmptyPage,
   onZoom,
   onEdit,
   onDelete,
@@ -29,8 +35,9 @@ export function OpenNotebook({
   const [status, setStatus] = useState<FlipStatus>({
     currentPage: 0,
     totalPages: 2,
-    contentPageCount: 1,
     orientation: 'landscape',
+    activePageId: null,
+    activeIsReadyNew: false,
   });
 
   const handleStatusChange = useCallback((next: FlipStatus) => {
@@ -43,7 +50,6 @@ export function OpenNotebook({
     ? status.currentPage < status.totalPages - 1
     : status.currentPage + 2 < status.totalPages;
 
-  // Arrow keys for desktop page flipping
   useEffect(() => {
     if (!canTurnByKeyboard) return;
     function handleKeyDown(e: KeyboardEvent) {
@@ -75,7 +81,7 @@ export function OpenNotebook({
   return (
     <div className="open-notebook-wrap" style={cssVars}>
       <div className="open-book-outer">
-        {entries.length > 0 && (canGoPrev || canGoNext) && (
+        {(canGoPrev || canGoNext) && (
           <>
             <button
               type="button"
@@ -102,55 +108,59 @@ export function OpenNotebook({
 
         <DiaryFlipBook
           ref={bookRef}
+          pages={pages}
           entries={entries}
           targetPageRef={targetPageRef}
           onStatusChange={handleStatusChange}
           onZoom={onZoom}
           onEdit={onEdit}
           onDelete={onDelete}
-          onAddNew={onAddNew}
+          onAddToPage={onAddToPage}
+          onRemoveEmptyPage={onRemoveEmptyPage}
         />
       </div>
 
       {/* Bottom controls for mobile & desktop */}
-      {entries.length > 0 && (
-        <div className="spread-nav-bar">
-          <div className="spread-nav-controls">
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => bookRef.current?.flipPrev()}
-              disabled={!canGoPrev}
-              aria-label="Previous page"
-            >
-              <ChevronLeft size={16} aria-hidden="true" />
-              <span>Prev</span>
-            </button>
-            <span className="page-counter" aria-live="polite">
-              {pageLabel}
-            </span>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => bookRef.current?.flipNext()}
-              disabled={!canGoNext}
-              aria-label="Next page"
-            >
-              <span>Next</span>
-              <ChevronRight size={16} aria-hidden="true" />
-            </button>
-          </div>
-
-          <span className="swipe-hint">
-            Drag page corner to curl · {entries.length} {entries.length === 1 ? 'moment' : 'moments'}
+      <div className="spread-nav-bar">
+        <div className="spread-nav-controls">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => bookRef.current?.flipPrev()}
+            disabled={!canGoPrev}
+            aria-label="Previous page"
+          >
+            <ChevronLeft size={16} aria-hidden="true" />
+            <span>Prev</span>
+          </button>
+          <span className="page-counter" aria-live="polite">
+            {pageLabel}
           </span>
-
-          <button type="button" className="btn btn-primary spread-add-btn" onClick={onAddNew}>
-            <Plus size={18} aria-hidden="true" />
-            <span>Add moments</span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => bookRef.current?.flipNext()}
+            disabled={!canGoNext}
+            aria-label="Next page"
+          >
+            <span>Next</span>
+            <ChevronRight size={16} aria-hidden="true" />
           </button>
         </div>
-      )}
+
+        <span className="swipe-hint">
+          Drag corner to curl · {entries.length} {entries.length === 1 ? 'moment' : 'moments'}
+        </span>
+
+        <button
+          type="button"
+          className="btn btn-primary spread-add-btn"
+          onClick={onNewPage}
+        >
+          <FilePlus2 size={17} aria-hidden="true" />
+          <span>New page</span>
+        </button>
+      </div>
     </div>
   );
 }

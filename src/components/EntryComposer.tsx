@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Camera, ImagePlus, Plus, Upload, X } from 'lucide-react';
-import { generateId, todayIsoDate } from '../db';
+import { generateId, PAGE_CAPACITY, todayIsoDate } from '../db';
 import { extractImagesFromDataTransfer, processImageFile } from '../imageUtils';
 import type { DiaryEntry } from '../types';
 
@@ -22,14 +22,18 @@ interface BatchItem extends EntryDraft {
 
 interface EntryComposerProps {
   mode: 'create' | 'edit';
+  targetPageLabel?: string;
+  availableSlots?: number;
   initialEntry?: DiaryEntry;
   initialFiles?: File[] | null;
-  onSave: (drafts: EntryDraft[]) => Promise<void>;
+  onSave: (drafts: EntryDraft[], overflowMode?: 'spill' | 'fit-only') => Promise<void>;
   onClose: () => void;
 }
 
 export function EntryComposer({
   mode,
+  targetPageLabel = 'this page',
+  availableSlots = PAGE_CAPACITY,
   initialEntry,
   initialFiles,
   onSave,
@@ -64,6 +68,7 @@ export function EntryComposer({
   const [processing, setProcessing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pendingOverflow, setPendingOverflow] = useState<EntryDraft[] | null>(null);
 
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -156,10 +161,12 @@ export function EntryComposer({
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        if (pendingOverflow) setPendingOverflow(null);
+        else onClose();
       }
     }
     function handlePaste(e: ClipboardEvent) {
+      if (pendingOverflow) return;
       const files = extractImagesFromDataTransfer(e.clipboardData);
       if (files.length > 0) {
         e.preventDefault();
@@ -172,7 +179,7 @@ export function EntryComposer({
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('paste', handlePaste);
     };
-  }, [onClose]);
+  }, [onClose, pendingOverflow]);
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const fileList = e.target.files ? Array.from(e.target.files) : [];
@@ -226,6 +233,18 @@ export function EntryComposer({
     setError(null);
   }
 
+  async function finalizeSave(drafts: EntryDraft[], overflowMode?: 'spill' | 'fit-only') {
+    setSaving(true);
+    setError(null);
+    try {
+      await onSave(drafts, overflowMode);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save your moments.');
+      setSaving(false);
+      setPendingOverflow(null);
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const validDrafts: EntryDraft[] = items
@@ -244,19 +263,19 @@ export function EntryComposer({
       return;
     }
 
-    setSaving(true);
-    setError(null);
-    try {
-      await onSave(validDrafts);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save your moments.');
-      setSaving(false);
+    // Ask before spilling extra photos onto the next page(s)!
+    if (mode === 'create' && validDrafts.length > availableSlots) {
+      setPendingOverflow(validDrafts);
+      return;
     }
+
+    await finalizeSave(validDrafts);
   }
 
   const isBatch = mode === 'create' && items.length > 1;
   const single = items[0];
   const singleRemaining = MAX_NOTE_LENGTH - (single?.note.length ?? 0);
+  const overflowExtra = pendingOverflow ? Math.max(0, pendingOverflow.length - availableSlots) : 0;
 
   return (
     <div
@@ -265,7 +284,10 @@ export function EntryComposer({
       aria-modal="true"
       aria-labelledby="composer-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) {
+          if (pendingOverflow) setPendingOverflow(null);
+          else onClose();
+        }
       }}
     >
       <form
@@ -276,13 +298,22 @@ export function EntryComposer({
         onDrop={handleDrop}
       >
         <div className="modal-header">
-          <h2 id="composer-title" className="modal-title">
-            {mode === 'edit'
-              ? 'Edit this moment'
-              : isBatch
-                ? `Add ${items.length} moments`
-                : 'Save a good moment'}
-          </h2>
+          <div>
+            <h2 id="composer-title" className="modal-title">
+              {mode === 'edit'
+                ? 'Edit this moment'
+                : isBatch
+                  ? `Add ${items.length} photos to ${targetPageLabel}`
+                  : `Add to ${targetPageLabel}`}
+            </h2>
+            {mode === 'create' && (
+              <p className="composer-capacity-note">
+                {availableSlots === 0
+                  ? `${targetPageLabel} is already full (4/4) — extra photos will go on a new page if you confirm.`
+                  : `${availableSlots} ${availableSlots === 1 ? 'spot' : 'spots'} left on ${targetPageLabel} (max 4 per page).`}
+              </p>
+            )}
+          </div>
           <button
             type="button"
             className="btn btn-ghost btn-icon"
@@ -293,7 +324,60 @@ export function EntryComposer({
           </button>
         </div>
 
-        {!isBatch ? (
+        {pendingOverflow ? (
+          <div className="overflow-confirm-box" role="alertdialog" aria-label="Too many photos for this page">
+            <h3 className="overflow-confirm-title">
+              More photos than fit on {targetPageLabel}
+            </h3>
+            <p className="overflow-confirm-text">
+              {availableSlots > 0 ? (
+                <>
+                  <strong>{targetPageLabel}</strong> has room for{' '}
+                  <strong>{availableSlots}</strong> more{' '}
+                  {availableSlots === 1 ? 'photo' : 'photos'}, and you selected{' '}
+                  <strong>{pendingOverflow.length}</strong>. Would you like to put the extra{' '}
+                  <strong>{overflowExtra}</strong> on the next page{overflowExtra > 4 ? 's' : ''}?
+                </>
+              ) : (
+                <>
+                  <strong>{targetPageLabel}</strong> already has 4 photos. Would you like to place
+                  these <strong>{pendingOverflow.length}</strong> on a new page
+                  {pendingOverflow.length > 4 ? 's' : ''}?
+                </>
+              )}
+            </p>
+            <div className="modal-footer" style={{ justifyContent: 'flex-start' }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={saving}
+                onClick={() => void finalizeSave(pendingOverflow, 'spill')}
+              >
+                {availableSlots > 0
+                  ? `Put extra ${overflowExtra} on next page${overflowExtra > 4 ? 's' : ''}`
+                  : `Add to new page${pendingOverflow.length > 4 ? 's' : ''}`}
+              </button>
+              {availableSlots > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={saving}
+                  onClick={() => void finalizeSave(pendingOverflow, 'fit-only')}
+                >
+                  Keep only {availableSlots} here
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={saving}
+                onClick={() => setPendingOverflow(null)}
+              >
+                Back
+              </button>
+            </div>
+          </div>
+        ) : !isBatch ? (
           <>
             <div className="field-group">
               <label htmlFor="entry-date" className="field-label">
@@ -405,7 +489,7 @@ export function EntryComposer({
           <div className="batch-section">
             <div className="batch-toolbar">
               <span className="batch-hint">
-                Each photo gets its own date and note. Up to 4 appear per page.
+                Each photo gets its own date and note.
               </span>
               <button
                 type="button"
@@ -507,20 +591,22 @@ export function EntryComposer({
           </div>
         )}
 
-        <div className="modal-footer">
-          <button type="button" className="btn btn-ghost" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="submit" className="btn btn-primary" disabled={saving || processing}>
-            {saving
-              ? 'Saving...'
-              : mode === 'edit'
-                ? 'Save changes'
-                : isBatch
-                  ? `Save all ${items.length} moments`
-                  : 'Save moment'}
-          </button>
-        </div>
+        {!pendingOverflow && (
+          <div className="modal-footer">
+            <button type="button" className="btn btn-ghost" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={saving || processing}>
+              {saving
+                ? 'Saving...'
+                : mode === 'edit'
+                  ? 'Save changes'
+                  : isBatch
+                    ? `Save ${items.length} photos`
+                    : 'Save moment'}
+            </button>
+          </div>
+        )}
       </form>
     </div>
   );

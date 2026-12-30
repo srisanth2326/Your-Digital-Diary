@@ -548,6 +548,36 @@
   color: var(--ink-primary);
 }
 
+.composer-capacity-note {
+  margin: 2px 0 0;
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.overflow-confirm-box {
+  background: rgba(244, 232, 206, 0.72);
+  border: 1px solid rgba(157, 90, 50, 0.28);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.overflow-confirm-title {
+  margin: 0;
+  font-family: var(--font-hand);
+  font-size: 1.32rem;
+  color: var(--ink-primary);
+}
+
+.overflow-confirm-text {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
 .modal-footer {
   display: flex;
   align-items: center;

@@ -8,41 +8,57 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { PageFlip, type FlipOrientation, type FlipState } from 'page-flip';
-import type { DiaryEntry } from '../types';
-import { DiaryGridPage, PAGE_SIZE } from './DiaryGridPage';
+import { sortPageEntries } from '../db';
+import type { DiaryEntry, DiaryPage } from '../types';
+import { DiaryGridPage } from './DiaryGridPage';
 
 export interface DiaryFlipBookHandle {
   flipNext: () => void;
   flipPrev: () => void;
   turnToPage: (pageIndex: number) => void;
+  getCurrentPageIndex: () => number;
 }
 
 export interface FlipStatus {
   currentPage: number; // 0-based index of left/visible page
   totalPages: number;
-  contentPageCount: number;
   orientation: FlipOrientation;
+  activePageId: string | null;
+  activeIsReadyNew: boolean;
 }
 
 interface DiaryFlipBookProps {
+  pages: DiaryPage[];
   entries: DiaryEntry[];
   targetPageRef?: React.MutableRefObject<number | null>;
   onStatusChange: (status: FlipStatus) => void;
   onZoom: (src: string, entry: DiaryEntry) => void;
   onEdit: (entry: DiaryEntry) => void;
   onDelete: (entry: DiaryEntry) => void;
-  onAddNew: () => void;
+  onAddToPage: (pageId: string, isReadyNewPage?: boolean) => void;
+  onRemoveEmptyPage: (pageId: string) => void;
 }
 
-interface LogicalPage {
+interface RenderSlot {
   key: string;
+  pageId: string;
   entries: DiaryEntry[];
-  isBlankTrailing: boolean;
+  isReadyNewPage: boolean;
 }
 
 export const DiaryFlipBook = forwardRef<DiaryFlipBookHandle, DiaryFlipBookProps>(
   function DiaryFlipBook(
-    { entries, targetPageRef, onStatusChange, onZoom, onEdit, onDelete, onAddNew },
+    {
+      pages,
+      entries,
+      targetPageRef,
+      onStatusChange,
+      onZoom,
+      onEdit,
+      onDelete,
+      onAddToPage,
+      onRemoveEmptyPage,
+    },
     ref
   ) {
     const shellRef = useRef<HTMLDivElement | null>(null);
@@ -63,7 +79,6 @@ export const DiaryFlipBook = forwardRef<DiaryFlipBookHandle, DiaryFlipBookProps>
         : { width: 455, height: 540 }
     );
 
-    // Track viewport breakpoints & resize crisply
     useEffect(() => {
       function measure() {
         const mobile = window.innerWidth < 768;
@@ -71,10 +86,11 @@ export const DiaryFlipBook = forwardRef<DiaryFlipBookHandle, DiaryFlipBookProps>
         const hostWidth = shellRef.current?.clientWidth || window.innerWidth - 28;
         if (mobile) {
           const w = Math.max(280, Math.min(430, Math.floor(hostWidth - 18)));
-          const h = Math.max(460, Math.min(580, Math.floor(window.innerHeight * 0.65)));
-          setDimensions((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+          const h = Math.max(460, Math.min(580, Math.floor(window.innerHeight * 0.64)));
+          setDimensions((prev) =>
+            prev.width === w && prev.height === h ? prev : { width: w, height: h }
+          );
         } else {
-          // Two-page spread fits comfortably inside the open cover shell
           const maxSpreadW = Math.min(960, Math.max(640, hostWidth - 28));
           const pageW = Math.floor(maxSpreadW / 2);
           const pageH = Math.max(460, Math.min(560, Math.floor(window.innerHeight * 0.66)));
@@ -94,43 +110,87 @@ export const DiaryFlipBook = forwardRef<DiaryFlipBookHandle, DiaryFlipBookProps>
       };
     }, []);
 
-    // Chunk entries into pages of 4 (PAGE_SIZE). Pad to even count on desktop landscape.
-    const pages = useMemo<LogicalPage[]>(() => {
-      const list: LogicalPage[] = [];
-      for (let i = 0; i < entries.length; i += PAGE_SIZE) {
-        const chunk = entries.slice(i, i + PAGE_SIZE);
+    // Group entries strictly by their permanent pageId (never auto-reflowing!)
+    const slots = useMemo<RenderSlot[]>(() => {
+      const byPage = new Map<string, DiaryEntry[]>();
+      for (const entry of entries) {
+        if (!entry.pageId) continue;
+        const arr = byPage.get(entry.pageId) ?? [];
+        arr.push(entry);
+        byPage.set(entry.pageId, arr);
+      }
+
+      const orderedPages = [...pages].sort((a, b) => a.order - b.order);
+      const list: RenderSlot[] = orderedPages.map((page) => ({
+        key: `page-${page.id}`,
+        pageId: page.id,
+        entries: sortPageEntries(byPage.get(page.id) ?? []),
+        isReadyNewPage: false,
+      }));
+
+      if (list.length === 0) {
         list.push({
-          key: `page-${i / PAGE_SIZE}`,
-          entries: chunk,
-          isBlankTrailing: false,
+          key: 'ready-new-0',
+          pageId: '__new_0__',
+          entries: [],
+          isReadyNewPage: true,
         });
       }
-      if (list.length === 0) {
-        list.push({ key: 'empty-0', entries: [], isBlankTrailing: false });
+
+      // Always keep a ready blank page reachable after a non-empty last page
+      // so the user can turn straight past a 1-photo page and add the next photo on a new page!
+      const lastSlot = list[list.length - 1];
+      if (lastSlot && lastSlot.entries.length > 0) {
+        list.push({
+          key: `ready-new-after-${lastSlot.pageId}`,
+          pageId: `__new_after_${list.length}__`,
+          entries: [],
+          isReadyNewPage: true,
+        });
       }
+
+      // On desktop two-page spread, keep even page count so the spread stays balanced
       if (!isMobile && list.length % 2 === 1) {
-        list.push({ key: `blank-trail-${list.length}`, entries: [], isBlankTrailing: true });
+        list.push({
+          key: `ready-new-pad-${list.length}`,
+          pageId: `__new_pad_${list.length}__`,
+          entries: [],
+          isReadyNewPage: true,
+        });
       }
+
       return list;
-    }, [entries, isMobile]);
+    }, [pages, entries, isMobile]);
 
-    const contentPageCount = useMemo(
-      () => Math.max(1, Math.ceil(entries.length / PAGE_SIZE)),
-      [entries.length]
-    );
+    const slotsRef = useRef(slots);
+    slotsRef.current = slots;
 
-    // Create detached page DOM slots owned by StPageFlip; React renders inside them via portals
+    // Create stable detached page DOM nodes for StPageFlip (Portals render live React inside them)
+    const slotKeysSignature = slots.map((s) => s.key).join('|');
     const pageElements = useMemo<HTMLDivElement[]>(() => {
-      return pages.map((page) => {
+      return slots.map((slot) => {
         const el = document.createElement('div');
         el.className = 'diary-flip-page';
         el.setAttribute('data-density', 'soft');
-        el.setAttribute('data-page-key', page.key);
+        el.setAttribute('data-page-key', slot.key);
         return el;
       });
-    }, [pages]);
+      // Only recreate DOM wrappers when the actual ordered page slot keys change!
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [slotKeysSignature]);
 
-    // Mount / rebuild PageFlip whenever page count, portrait/landscape, or size changes
+    function emitStatus(flip: PageFlip) {
+      const idx = flip.getCurrentPageIndex();
+      const slot = slotsRef.current[idx] ?? slotsRef.current[0];
+      onStatusChangeRef.current({
+        currentPage: idx,
+        totalPages: flip.getPageCount(),
+        orientation: flip.getOrientation(),
+        activePageId: slot?.pageId ?? null,
+        activeIsReadyNew: Boolean(slot?.isReadyNewPage),
+      });
+    }
+
     useEffect(() => {
       const host = flipHostRef.current;
       if (!host) return;
@@ -139,26 +199,21 @@ export const DiaryFlipBook = forwardRef<DiaryFlipBookHandle, DiaryFlipBookProps>
         typeof window !== 'undefined' &&
         window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-      // Clear any previous instance cleanly
       if (pageFlipRef.current) {
         try {
           pageFlipRef.current.destroy();
         } catch {
-          // ignore cleanup errors on unmounted nodes
+          // ignore
         }
         pageFlipRef.current = null;
       }
 
-      // Fresh mount target div inside host (PageFlip wraps/moves children inside it)
       host.innerHTML = '';
       const mountEl = document.createElement('div');
       mountEl.className = 'flipbook-mount';
       host.appendChild(mountEl);
 
-      // Append detached React portal targets into mountEl for loadFromHTML
-      pageElements.forEach((el) => {
-        mountEl.appendChild(el);
-      });
+      pageElements.forEach((el) => mountEl.appendChild(el));
 
       const desiredStart =
         targetPageRef?.current !== null && targetPageRef?.current !== undefined
@@ -190,15 +245,9 @@ export const DiaryFlipBook = forwardRef<DiaryFlipBookHandle, DiaryFlipBookProps>
         startPage: safeStart,
       });
 
-      flip.on('flip', (e) => {
-        const nextPage = typeof e.data === 'number' ? e.data : flip.getCurrentPageIndex();
-        currentPageRef.current = nextPage;
-        onStatusChangeRef.current({
-          currentPage: nextPage,
-          totalPages: flip.getPageCount(),
-          contentPageCount,
-          orientation: flip.getOrientation(),
-        });
+      flip.on('flip', () => {
+        currentPageRef.current = flip.getCurrentPageIndex();
+        emitStatus(flip);
       });
 
       flip.on('changeState', (e) => {
@@ -206,7 +255,6 @@ export const DiaryFlipBook = forwardRef<DiaryFlipBookHandle, DiaryFlipBookProps>
         if (state === 'user_fold' || state === 'flipping') {
           isFlipBusyRef.current = true;
         } else {
-          // Slight cooldown so a just-released drag never triggers a photo click
           window.setTimeout(() => {
             if (pageFlipRef.current?.getState() === 'read') {
               isFlipBusyRef.current = false;
@@ -218,13 +266,7 @@ export const DiaryFlipBook = forwardRef<DiaryFlipBookHandle, DiaryFlipBookProps>
       flip.loadFromHTML(pageElements);
       pageFlipRef.current = flip;
       currentPageRef.current = flip.getCurrentPageIndex();
-
-      onStatusChangeRef.current({
-        currentPage: flip.getCurrentPageIndex(),
-        totalPages: flip.getPageCount(),
-        contentPageCount,
-        orientation: flip.getOrientation(),
-      });
+      emitStatus(flip);
 
       return () => {
         try {
@@ -234,9 +276,8 @@ export const DiaryFlipBook = forwardRef<DiaryFlipBookHandle, DiaryFlipBookProps>
         }
         pageFlipRef.current = null;
       };
-    }, [pageElements, contentPageCount, dimensions.width, dimensions.height, isMobile, targetPageRef]);
+    }, [pageElements, dimensions.width, dimensions.height, isMobile, targetPageRef]);
 
-    // Natural flick helper: fast short mouse/touch swipes finish the turn even before halfway
     function handleGestureStart(x: number, y: number) {
       gestureRef.current = { x, y, time: Date.now() };
     }
@@ -250,7 +291,6 @@ export const DiaryFlipBook = forwardRef<DiaryFlipBookHandle, DiaryFlipBookProps>
       const dy = y - start.y;
       const dt = Math.max(1, Date.now() - start.time);
       const velocity = Math.abs(dx) / dt;
-      // Fast horizontal flick (> 0.42 px/ms, > 48px, mostly horizontal)
       if (dt < 260 && Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4 && velocity > 0.42) {
         if (flip.getState() === 'read') {
           if (dx < 0) flip.flipNext('bottom');
@@ -283,6 +323,10 @@ export const DiaryFlipBook = forwardRef<DiaryFlipBookHandle, DiaryFlipBookProps>
         const clamped = Math.max(0, Math.min(flip.getPageCount() - 1, pageIndex));
         currentPageRef.current = clamped;
         flip.turnToPage(clamped);
+        emitStatus(flip);
+      },
+      getCurrentPageIndex() {
+        return currentPageRef.current;
       },
     }));
 
@@ -298,9 +342,9 @@ export const DiaryFlipBook = forwardRef<DiaryFlipBookHandle, DiaryFlipBookProps>
           <span className="open-book-ribbon" aria-hidden="true" />
         </div>
 
-        {/* Portals mount live React 2x2 grids right inside StPageFlip's page elements */}
         {pageElements.map((el, idx) => {
-          const page = pages[idx];
+          const slot = slots[idx];
+          if (!slot) return null;
           const side: 'left' | 'right' | 'single' = isMobile
             ? 'single'
             : idx % 2 === 0
@@ -308,19 +352,22 @@ export const DiaryFlipBook = forwardRef<DiaryFlipBookHandle, DiaryFlipBookProps>
               : 'right';
           return createPortal(
             <DiaryGridPage
-              entries={page.entries}
+              pageId={slot.pageId}
+              entries={slot.entries}
               pageNumber={idx + 1}
-              totalPages={page.isBlankTrailing ? pages.length : Math.max(contentPageCount, pages.length)}
+              totalPages={slots.length}
               side={side}
-              isBlankTrailing={page.isBlankTrailing}
+              isReadyNewPage={slot.isReadyNewPage}
+              canRemovePage={!slot.isReadyNewPage && slot.entries.length === 0 && pages.length > 1}
               isFlipBusyRef={isFlipBusyRef}
               onZoom={onZoom}
               onEdit={onEdit}
               onDelete={onDelete}
-              onAddNew={onAddNew}
+              onAddToPage={onAddToPage}
+              onRemoveEmptyPage={onRemoveEmptyPage}
             />,
             el,
-            page.key
+            slot.key
           );
         })}
       </div>

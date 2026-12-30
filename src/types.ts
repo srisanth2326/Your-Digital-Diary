@@ -29,10 +29,18 @@ export interface DiarySettings {
   updatedAt: string;
 }
 
+export interface DiaryPage {
+  id: string;
+  order: number;
+  createdAt: string;
+}
+
 export interface DiaryEntry {
   id: string;
   date: string; // YYYY-MM-DD
   note: string; // <= 280 chars
+  pageId?: string;
+  slotOrder?: number;
   imageBlob?: Blob;
   imageMime?: string;
   imageWidth?: number;
@@ -45,6 +53,8 @@ export interface BackupEntry {
   id: string;
   date: string;
   note: string;
+  pageId?: string;
+  slotOrder?: number;
   imageDataUrl?: string;
   imageMime?: string;
   imageWidth?: number;
@@ -55,7 +65,7 @@ export interface BackupEntry {
 
 export interface BackupPayload {
   app: 'Your Digital Diary';
-  version: 1;
+  version: 1 | 2;
   exportedAt: string;
   settings: {
     title: string;
@@ -63,5 +73,6 @@ export interface BackupPayload {
     customHex?: string;
     sortOrder?: 'newest' | 'oldest';
   };
+  pages?: DiaryPage[];
   entries: BackupEntry[];
 }

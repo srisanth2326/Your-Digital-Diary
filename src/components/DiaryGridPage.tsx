@@ -1,20 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import { Feather, Pencil, Plus, Sparkles, Trash2, ZoomIn } from 'lucide-react';
+import { PAGE_CAPACITY } from '../db';
 import type { DiaryEntry } from '../types';
 
-export const PAGE_SIZE = 4;
-
 interface DiaryGridPageProps {
+  pageId: string;
   entries: DiaryEntry[];
   pageNumber: number; // 1-based
   totalPages: number;
   side: 'left' | 'right' | 'single';
-  isBlankTrailing?: boolean;
+  isReadyNewPage?: boolean;
+  canRemovePage?: boolean;
   isFlipBusyRef: React.MutableRefObject<boolean>;
   onZoom: (src: string, entry: DiaryEntry) => void;
   onEdit: (entry: DiaryEntry) => void;
   onDelete: (entry: DiaryEntry) => void;
-  onAddNew: () => void;
+  onAddToPage: (pageId: string, isReadyNewPage?: boolean) => void;
+  onRemoveEmptyPage?: (pageId: string) => void;
 }
 
 function formatShortDate(isoDate: string): string {
@@ -30,6 +32,7 @@ function formatShortDate(isoDate: string): string {
 interface EntryTileProps {
   entry: DiaryEntry;
   compact: boolean;
+  featured: boolean;
   isFlipBusyRef: React.MutableRefObject<boolean>;
   onZoom: (src: string, entry: DiaryEntry) => void;
   onEdit: (entry: DiaryEntry) => void;
@@ -39,6 +42,7 @@ interface EntryTileProps {
 function EntryTile({
   entry,
   compact,
+  featured,
   isFlipBusyRef,
   onZoom,
   onEdit,
@@ -74,7 +78,7 @@ function EntryTile({
     if (!start) return;
     const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
     const elapsed = Date.now() - start.time;
-    // Only open lightbox on a crisp stationary tap — NEVER after a drag or page turn!
+    // Stationary tap opens zoom lightbox; dragging across photo turns the page!
     if (dist < 8 && elapsed < 500 && !isFlipBusyRef.current) {
       onZoom(imageUrl, entry);
     }
@@ -90,7 +94,11 @@ function EntryTile({
   }
 
   return (
-    <article className={`grid-tile ${imageUrl ? 'has-photo' : 'is-text-only'} ${compact ? 'is-compact' : ''}`}>
+    <article
+      className={`grid-tile ${imageUrl ? 'has-photo' : 'is-text-only'} ${
+        compact ? 'is-compact' : ''
+      } ${featured ? 'is-featured' : ''}`}
+    >
       {imageUrl ? (
         <div
           role="button"
@@ -115,7 +123,12 @@ function EntryTile({
         </div>
       ) : (
         <div className="grid-keepsake-body">
-          <Sparkles size={compact ? 16 : 22} strokeWidth={1.6} className="grid-keepsake-icon" aria-hidden="true" />
+          <Sparkles
+            size={compact ? 16 : 22}
+            strokeWidth={1.6}
+            className="grid-keepsake-icon"
+            aria-hidden="true"
+          />
           <p className="grid-keepsake-note">
             {entry.note.trim() ? entry.note : 'A good moment worth remembering'}
           </p>
@@ -171,73 +184,116 @@ function EntryTile({
 }
 
 export function DiaryGridPage({
+  pageId,
   entries,
   pageNumber,
   totalPages,
   side,
-  isBlankTrailing = false,
+  isReadyNewPage = false,
+  canRemovePage = false,
   isFlipBusyRef,
   onZoom,
   onEdit,
   onDelete,
-  onAddNew,
+  onAddToPage,
+  onRemoveEmptyPage,
 }: DiaryGridPageProps) {
   function stopForButton(e: React.SyntheticEvent) {
     e.stopPropagation();
   }
 
   const isEmpty = entries.length === 0;
+  const isFull = entries.length >= PAGE_CAPACITY;
   const gridClass =
     entries.length === 1
       ? 'page-grid-1'
       : entries.length === 2
         ? 'page-grid-2'
-        : 'page-grid-4';
+        : entries.length === 3
+          ? 'page-grid-3'
+          : 'page-grid-4';
 
   return (
     <div className={`flip-page-inner is-${side}`}>
       <div className="flip-page-header">
-        <span className="flip-page-label">
-          {isBlankTrailing ? 'Next page' : `Page ${pageNumber}`}
-        </span>
-        <span className="flip-page-count">
-          {pageNumber} / {totalPages}
-        </span>
+        <div className="flip-page-header-left">
+          <span className="flip-page-label">
+            {isReadyNewPage ? 'New page' : `Page ${pageNumber}`}
+          </span>
+          <span className="flip-page-count">
+            {isReadyNewPage ? `${pageNumber} / ${totalPages}` : `${entries.length}/${PAGE_CAPACITY}`}
+          </span>
+        </div>
+
+        {/* Hide the "Add photo" button automatically when a page has 4 photos! */}
+        {!isFull && !isEmpty && (
+          <button
+            type="button"
+            className="page-add-inline-btn"
+            onMouseDown={stopForButton}
+            onTouchStart={stopForButton}
+            onPointerDown={stopForButton}
+            onClick={(e) => {
+              e.stopPropagation();
+              onAddToPage(pageId, isReadyNewPage);
+            }}
+            aria-label={`Add photo to page ${pageNumber}`}
+          >
+            <Plus size={13} aria-hidden="true" />
+            <span>Add photo</span>
+          </button>
+        )}
       </div>
 
       {isEmpty ? (
         <div className="flip-blank-body">
           <Feather size={28} strokeWidth={1.5} color="var(--ink-muted)" aria-hidden="true" />
           <p className="flip-blank-title">
-            {isBlankTrailing ? 'Room for more good days' : 'Your first blank page'}
+            {isReadyNewPage ? 'Start a new page' : pageNumber === 1 ? 'Your first blank page' : 'Blank page'}
           </p>
           <p className="flip-blank-desc">
-            {isBlankTrailing
-              ? 'Add up to 4 photos per page — select, paste, or drag several at once.'
-              : 'Save a kind message, a proud win, or paste several screenshots right onto this diary.'}
+            Add 1, 2, 3, or 4 photos to this page. Leave it light or fill it up anytime.
           </p>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
+          <div
+            style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}
             onMouseDown={stopForButton}
             onTouchStart={stopForButton}
             onPointerDown={stopForButton}
-            onClick={(e) => {
-              e.stopPropagation();
-              onAddNew();
-            }}
           >
-            <Plus size={15} aria-hidden="true" />
-            <span>{isBlankTrailing ? 'Add moments' : 'Add your first moment'}</span>
-          </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={(e) => {
+                e.stopPropagation();
+                onAddToPage(pageId, isReadyNewPage);
+              }}
+            >
+              <Plus size={15} aria-hidden="true" />
+              <span>Add photo</span>
+            </button>
+            {canRemovePage && onRemoveEmptyPage && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRemoveEmptyPage(pageId);
+                }}
+              >
+                Remove empty page
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         <div className={`page-grid ${gridClass}`}>
-          {entries.map((entry) => (
+          {entries.map((entry, idx) => (
             <EntryTile
               key={entry.id}
               entry={entry}
-              compact={entries.length > 1}
+              compact={entries.length === 4 || (entries.length === 3 && idx > 0)}
+              featured={entries.length === 3 && idx === 0}
               isFlipBusyRef={isFlipBusyRef}
               onZoom={onZoom}
               onEdit={onEdit}
@@ -248,7 +304,10 @@ export function DiaryGridPage({
       )}
 
       <div className="flip-page-footer" aria-hidden="true">
-        <span className="flip-corner-cue">Drag corner or edge to turn</span>
+        <span className="flip-page-foot-num">
+          {pageNumber} / {totalPages}
+        </span>
+        <span className="flip-corner-cue">Drag corner to turn</span>
       </div>
     </div>
   );

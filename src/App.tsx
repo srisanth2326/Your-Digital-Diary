@@ -3,7 +3,6 @@ import { BookMarked, ImagePlus, Lock, Settings, WifiOff } from 'lucide-react';
 import { coverCssVars, resolveCoverTheme } from './colors';
 import { ClosedNotebook } from './components/ClosedNotebook';
 import { ConfirmDialog } from './components/ConfirmDialog';
-import { PAGE_SIZE } from './components/DiaryGridPage';
 import { EntryComposer, type EntryDraft } from './components/EntryComposer';
 import { ImageLightbox } from './components/ImageLightbox';
 import { OpenNotebook } from './components/OpenNotebook';
@@ -11,36 +10,52 @@ import { SettingsDrawer } from './components/SettingsDrawer';
 import { WelcomeScreen } from './components/WelcomeScreen';
 import {
   deleteEntry,
+  deletePage,
+  ensureExplicitPages,
   exportBackup,
   generateId,
   getAllEntries,
+  getAllPages,
   getSettings,
   importBackup,
+  PAGE_CAPACITY,
+  saveEntries,
   saveEntry,
+  savePage,
+  savePages,
   saveSettings,
-  sortEntries,
+  sortPageEntries,
   todayIsoDate,
 } from './db';
 import { extractImagesFromDataTransfer } from './imageUtils';
-import type { BackupPayload, CoverChoice, DiaryEntry, DiarySettings } from './types';
+import type { BackupPayload, CoverChoice, DiaryEntry, DiaryPage, DiarySettings } from './types';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
+type ComposerState =
+  | {
+      mode: 'create';
+      targetPageId: string;
+      isReadyNewPage: boolean;
+      targetPageLabel: string;
+      availableSlots: number;
+      initialFiles?: File[] | null;
+    }
+  | { mode: 'edit'; entry: DiaryEntry }
+  | null;
+
 export function App() {
   const [loading, setLoading] = useState(true);
   const [settings, setSettings] = useState<DiarySettings | null>(null);
-  const [rawEntries, setRawEntries] = useState<DiaryEntry[]>([]);
+  const [pages, setPages] = useState<DiaryPage[]>([]);
+  const [entries, setEntries] = useState<DiaryEntry[]>([]);
   const [isOpen, setIsOpen] = useState(false);
   const [isOpening, setIsOpening] = useState(false);
 
-  const [composerState, setComposerState] = useState<
-    | { mode: 'create'; initialFiles?: File[] | null }
-    | { mode: 'edit'; entry: DiaryEntry }
-    | null
-  >(null);
+  const [composerState, setComposerState] = useState<ComposerState>(null);
   const [deleteTarget, setDeleteTarget] = useState<DiaryEntry | null>(null);
   const [lightbox, setLightbox] = useState<{ src: string; entry: DiaryEntry } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -59,15 +74,32 @@ export function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
   }, []);
 
-  // Load saved diary from IndexedDB (keeps all existing entries intact)
+  // Load saved diary from IndexedDB & safely migrate any legacy v1 entries into explicit pages
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const [savedSettings, savedEntries] = await Promise.all([getSettings(), getAllEntries()]);
+        const [savedSettings, savedPages, savedEntries] = await Promise.all([
+          getSettings(),
+          getAllPages(),
+          getAllEntries(),
+        ]);
         if (!active) return;
-        setSettings(savedSettings ?? null);
-        setRawEntries(savedEntries);
+        if (savedSettings) {
+          const ensured = await ensureExplicitPages(
+            savedPages,
+            savedEntries,
+            savedSettings.sortOrder
+          );
+          if (!active) return;
+          setSettings(savedSettings);
+          setPages(ensured.pages);
+          setEntries(ensured.entries);
+        } else {
+          setSettings(null);
+          setPages([]);
+          setEntries([]);
+        }
       } catch {
         if (active) showToast('Could not open local diary storage.');
       } finally {
@@ -79,7 +111,6 @@ export function App() {
     };
   }, [showToast]);
 
-  // Listen for online/offline status & PWA install prompt
   useEffect(() => {
     const onOnline = () => setIsOffline(false);
     const onOffline = () => setIsOffline(true);
@@ -112,25 +143,63 @@ export function App() {
     [settings]
   );
 
-  // Sync mobile browser status bar theme colour with cover colour
   useEffect(() => {
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) {
-      meta.setAttribute('content', theme.baseDark);
-    }
-    if (settings?.title) {
-      document.title = settings.title;
-    }
+    if (meta) meta.setAttribute('content', theme.baseDark);
+    if (settings?.title) document.title = settings.title;
   }, [theme.baseDark, settings?.title]);
 
-  const entries = useMemo(
-    () => sortEntries(rawEntries, settings?.sortOrder ?? 'newest'),
-    [rawEntries, settings?.sortOrder]
+  const orderedPages = useMemo(
+    () => [...pages].sort((a, b) => a.order - b.order),
+    [pages]
+  );
+
+  const openComposerForPage = useCallback(
+    (pageId: string, isReadyNewPage = false, initialFiles?: File[] | null) => {
+      if (isReadyNewPage) {
+        const nextNum = orderedPages.length + 1;
+        setComposerState({
+          mode: 'create',
+          targetPageId: pageId,
+          isReadyNewPage: true,
+          targetPageLabel: `Page ${nextNum}`,
+          availableSlots: PAGE_CAPACITY,
+          initialFiles,
+        });
+        return;
+      }
+
+      const idx = orderedPages.findIndex((p) => p.id === pageId);
+      const count = entries.filter((e) => e.pageId === pageId).length;
+      const availableSlots = Math.max(0, PAGE_CAPACITY - count);
+      setComposerState({
+        mode: 'create',
+        targetPageId: pageId,
+        isReadyNewPage: false,
+        targetPageLabel: idx >= 0 ? `Page ${idx + 1}` : 'this page',
+        availableSlots,
+        initialFiles,
+      });
+    },
+    [orderedPages, entries]
+  );
+
+  // For global paste/drop: target an empty last page if one exists, otherwise create a new page
+  const openComposerForDropOrPaste = useCallback(
+    (files: File[]) => {
+      setIsOpen(true);
+      const lastPage = orderedPages[orderedPages.length - 1];
+      if (lastPage && entries.filter((e) => e.pageId === lastPage.id).length === 0) {
+        openComposerForPage(lastPage.id, false, files);
+      } else {
+        openComposerForPage(`__new_drop_${Date.now()}__`, true, files);
+      }
+    },
+    [orderedPages, entries, openComposerForPage]
   );
 
   const anyModalOpen = Boolean(composerState || deleteTarget || lightbox || settingsOpen);
 
-  // Global paste (single or multiple images!) to open composer directly
   useEffect(() => {
     if (!settings || anyModalOpen) return;
     function handlePaste(e: ClipboardEvent) {
@@ -139,15 +208,13 @@ export function App() {
       const files = extractImagesFromDataTransfer(e.clipboardData);
       if (files.length > 0) {
         e.preventDefault();
-        setIsOpen(true);
-        setComposerState({ mode: 'create', initialFiles: files });
+        openComposerForDropOrPaste(files);
       }
     }
     window.addEventListener('paste', handlePaste);
     return () => window.removeEventListener('paste', handlePaste);
-  }, [settings, anyModalOpen]);
+  }, [settings, anyModalOpen, openComposerForDropOrPaste]);
 
-  // Global drag & drop (single or multiple images!) onto diary desk
   useEffect(() => {
     if (!settings || anyModalOpen) return;
     function handleDragEnter(e: DragEvent) {
@@ -171,8 +238,7 @@ export function App() {
       setDraggingGlobal(false);
       const files = extractImagesFromDataTransfer(e.dataTransfer);
       if (files.length > 0) {
-        setIsOpen(true);
-        setComposerState({ mode: 'create', initialFiles: files });
+        openComposerForDropOrPaste(files);
       } else {
         showToast('Please drop one or more image files (PNG, JPG, WebP, or GIF).');
       }
@@ -187,7 +253,7 @@ export function App() {
       window.removeEventListener('dragleave', handleDragLeave);
       window.removeEventListener('drop', handleDrop);
     };
-  }, [settings, anyModalOpen, showToast]);
+  }, [settings, anyModalOpen, openComposerForDropOrPaste, showToast]);
 
   async function handleCompleteWelcome(title: string, coverColor: CoverChoice, customHex?: string) {
     const now = new Date().toISOString();
@@ -200,8 +266,16 @@ export function App() {
       createdAt: now,
       updatedAt: now,
     };
+    const starterPage: DiaryPage = {
+      id: generateId('page'),
+      order: 0,
+      createdAt: now,
+    };
     await saveSettings(created);
+    await savePage(starterPage);
     setSettings(created);
+    setPages([starterPage]);
+    setEntries([]);
     setIsOpen(false);
     setIsOpening(false);
     showToast('Your diary is ready — tap to open it.');
@@ -235,10 +309,36 @@ export function App() {
     await saveSettings(next);
   }
 
-  async function handleSaveEntries(drafts: EntryDraft[]) {
-    if (drafts.length === 0) return;
+  async function handleCreateNewPage() {
+    const nextOrder = orderedPages.length > 0 ? Math.max(...orderedPages.map((p) => p.order)) + 1 : 0;
+    const created: DiaryPage = {
+      id: generateId('page'),
+      order: nextOrder,
+      createdAt: new Date().toISOString(),
+    };
+    await savePage(created);
+    const nextPages = [...orderedPages, created];
+    targetPageRef.current = nextPages.length - 1;
+    setPages(nextPages);
+    showToast(`Added Page ${nextPages.length}.`);
+  }
 
-    if (composerState?.mode === 'edit') {
+  async function handleRemoveEmptyPage(pageId: string) {
+    if (pages.length <= 1) return;
+    const hasEntries = entries.some((e) => e.pageId === pageId);
+    if (hasEntries) return;
+    await deletePage(pageId);
+    const idx = orderedPages.findIndex((p) => p.id === pageId);
+    const nextPages = orderedPages.filter((p) => p.id !== pageId);
+    targetPageRef.current = Math.max(0, Math.min(idx - 1, nextPages.length - 1));
+    setPages(nextPages);
+    showToast('Empty page removed.');
+  }
+
+  async function handleSaveEntries(drafts: EntryDraft[], overflowMode?: 'spill' | 'fit-only') {
+    if (drafts.length === 0 || !composerState) return;
+
+    if (composerState.mode === 'edit') {
       const draft = drafts[0];
       const updated: DiaryEntry = {
         ...composerState.entry,
@@ -251,57 +351,160 @@ export function App() {
         updatedAt: new Date().toISOString(),
       };
       await saveEntry(updated);
-      setRawEntries((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+      setEntries((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
       setComposerState(null);
       showToast('Moment updated.');
       return;
     }
 
     const baseTime = Date.now();
-    const createdList: DiaryEntry[] = drafts.map((draft, idx) => {
+    const listToSave =
+      overflowMode === 'fit-only'
+        ? drafts.slice(0, composerState.availableSlots)
+        : drafts;
+
+    if (listToSave.length === 0) {
+      setComposerState(null);
+      return;
+    }
+
+    let nextPages = [...orderedPages];
+    let targetPage: DiaryPage;
+    let targetIndexInPages: number;
+    const createdPages: DiaryPage[] = [];
+
+    if (composerState.isReadyNewPage) {
+      const nextOrder = nextPages.length > 0 ? Math.max(...nextPages.map((p) => p.order)) + 1 : 0;
+      targetPage = {
+        id: generateId('page'),
+        order: nextOrder,
+        createdAt: new Date(baseTime).toISOString(),
+      };
+      nextPages.push(targetPage);
+      createdPages.push(targetPage);
+      targetIndexInPages = nextPages.length - 1;
+    } else {
+      const foundIdx = nextPages.findIndex((p) => p.id === composerState.targetPageId);
+      if (foundIdx >= 0) {
+        targetPage = nextPages[foundIdx];
+        targetIndexInPages = foundIdx;
+      } else {
+        const nextOrder = nextPages.length > 0 ? Math.max(...nextPages.map((p) => p.order)) + 1 : 0;
+        targetPage = {
+          id: generateId('page'),
+          order: nextOrder,
+          createdAt: new Date(baseTime).toISOString(),
+        };
+        nextPages.push(targetPage);
+        createdPages.push(targetPage);
+        targetIndexInPages = nextPages.length - 1;
+      }
+    }
+
+    const existingOnTarget = sortPageEntries(
+      entries.filter((e) => e.pageId === targetPage.id)
+    );
+    const roomOnTarget = Math.max(0, PAGE_CAPACITY - existingOnTarget.length);
+    let nextSlot =
+      existingOnTarget.length > 0
+        ? Math.max(...existingOnTarget.map((e) => e.slotOrder ?? 0)) + 1
+        : 0;
+
+    const firstChunk = listToSave.slice(0, roomOnTarget);
+    const overflowChunk = listToSave.slice(roomOnTarget);
+
+    const createdEntries: DiaryEntry[] = [];
+
+    firstChunk.forEach((draft, idx) => {
       const stamp = new Date(baseTime + idx).toISOString();
-      return {
+      createdEntries.push({
         id: generateId(),
         date: draft.date,
         note: draft.note,
+        pageId: targetPage.id,
+        slotOrder: nextSlot++,
         imageBlob: draft.imageBlob,
         imageMime: draft.imageMime,
         imageWidth: draft.imageWidth,
         imageHeight: draft.imageHeight,
         createdAt: stamp,
         updatedAt: stamp,
-      };
+      });
     });
 
-    await Promise.all(createdList.map((entry) => saveEntry(entry)));
-    const nextList = [...rawEntries, ...createdList];
-    const sortedNext = sortEntries(nextList, settings?.sortOrder ?? 'newest');
-    const firstNewIdx = sortedNext.findIndex((e) => e.id === createdList[0].id);
-    if (firstNewIdx >= 0) {
-      targetPageRef.current = Math.floor(firstNewIdx / PAGE_SIZE);
+    // Insert any overflow onto freshly created page(s) right AFTER targetPage,
+    // without touching or reflowing any existing later pages!
+    if (overflowChunk.length > 0) {
+      const insertedPages: DiaryPage[] = [];
+      for (let i = 0; i < overflowChunk.length; i += PAGE_CAPACITY) {
+        const slice = overflowChunk.slice(i, i + PAGE_CAPACITY);
+        const newPage: DiaryPage = {
+          id: generateId('page'),
+          order: 0, // re-indexed immediately below
+          createdAt: new Date(baseTime + i + 100).toISOString(),
+        };
+        insertedPages.push(newPage);
+        createdPages.push(newPage);
+        slice.forEach((draft, j) => {
+          const stamp = new Date(baseTime + i + j + 200).toISOString();
+          createdEntries.push({
+            id: generateId(),
+            date: draft.date,
+            note: draft.note,
+            pageId: newPage.id,
+            slotOrder: j,
+            imageBlob: draft.imageBlob,
+            imageMime: draft.imageMime,
+            imageWidth: draft.imageWidth,
+            imageHeight: draft.imageHeight,
+            createdAt: stamp,
+            updatedAt: stamp,
+          });
+        });
+      }
+      // Insert new overflow pages immediately after targetIndexInPages and normalize order values
+      nextPages = [
+        ...nextPages.slice(0, targetIndexInPages + 1),
+        ...insertedPages,
+        ...nextPages.slice(targetIndexInPages + 1),
+      ].map((p, idx) => ({ ...p, order: idx }));
+      // Persist re-ordered existing pages too
+      await savePages(nextPages);
+    } else if (createdPages.length > 0) {
+      await savePages(createdPages);
     }
 
-    setRawEntries(nextList);
+    await saveEntries(createdEntries);
+
+    targetPageRef.current = targetIndexInPages;
+    setPages(nextPages);
+    setEntries((prev) => [...prev, ...createdEntries]);
     setComposerState(null);
-    showToast(
-      createdList.length === 1
-        ? 'Moment saved to your diary.'
-        : `${createdList.length} moments saved to your diary.`
-    );
+
+    if (overflowChunk.length > 0) {
+      showToast(`Saved ${createdEntries.length} photos across ${createdPages.length > 0 ? 'pages' : 'this page and next'}.`);
+    } else {
+      showToast(
+        createdEntries.length === 1
+          ? `Saved to Page ${targetIndexInPages + 1}.`
+          : `Saved ${createdEntries.length} photos to Page ${targetIndexInPages + 1}.`
+      );
+    }
   }
 
+  // Deleting a photo ONLY removes it from its own page — never pulls photos from other pages!
   async function handleConfirmDelete() {
     if (!deleteTarget) return;
     const id = deleteTarget.id;
     await deleteEntry(id);
-    setRawEntries((prev) => prev.filter((e) => e.id !== id));
+    setEntries((prev) => prev.filter((e) => e.id !== id));
     setDeleteTarget(null);
-    showToast('Moment deleted.');
+    showToast('Photo removed from this page.');
   }
 
   async function handleExportBackup() {
     if (!settings) return;
-    const payload = await exportBackup(settings, entries);
+    const payload = await exportBackup(settings, orderedPages, entries);
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -324,7 +527,8 @@ export function App() {
     const result = await importBackup(payload, mode, settings);
     targetPageRef.current = 0;
     setSettings(result.settings);
-    setRawEntries(result.entries);
+    setPages(result.pages);
+    setEntries(result.entries);
     showToast(
       mode === 'replace'
         ? `Diary restored with ${result.addedCount} ${result.addedCount === 1 ? 'moment' : 'moments'}.`
@@ -338,9 +542,7 @@ export function App() {
     if (!installPrompt) return;
     await installPrompt.prompt();
     const { outcome } = await installPrompt.userChoice;
-    if (outcome === 'accepted') {
-      setInstallPrompt(null);
-    }
+    if (outcome === 'accepted') setInstallPrompt(null);
   }
 
   const rootVars = coverCssVars(theme) as React.CSSProperties;
@@ -414,10 +616,13 @@ export function App() {
         <main style={{ width: '100%', display: 'flex', justifyContent: 'center' }}>
           <OpenNotebook
             theme={theme}
+            pages={orderedPages}
             entries={entries}
             targetPageRef={targetPageRef}
             canTurnByKeyboard={!anyModalOpen}
-            onAddNew={() => setComposerState({ mode: 'create' })}
+            onAddToPage={(pageId, isReadyNew) => openComposerForPage(pageId, Boolean(isReadyNew))}
+            onNewPage={() => void handleCreateNewPage()}
+            onRemoveEmptyPage={(pageId) => void handleRemoveEmptyPage(pageId)}
             onZoom={(src, entry) => setLightbox({ src, entry })}
             onEdit={(entry) => setComposerState({ mode: 'edit', entry })}
             onDelete={(entry) => setDeleteTarget(entry)}
@@ -433,13 +638,15 @@ export function App() {
       {draggingGlobal && (
         <div className="drop-overlay" aria-hidden="true">
           <ImagePlus size={44} />
-          <p className="drop-overlay-title">Drop pictures to save moments</p>
+          <p className="drop-overlay-title">Drop pictures to save on a new page</p>
         </div>
       )}
 
       {composerState && (
         <EntryComposer
           mode={composerState.mode}
+          targetPageLabel={composerState.mode === 'create' ? composerState.targetPageLabel : undefined}
+          availableSlots={composerState.mode === 'create' ? composerState.availableSlots : PAGE_CAPACITY}
           initialEntry={composerState.mode === 'edit' ? composerState.entry : undefined}
           initialFiles={composerState.mode === 'create' ? composerState.initialFiles : null}
           onSave={handleSaveEntries}
@@ -450,7 +657,7 @@ export function App() {
       {deleteTarget && (
         <ConfirmDialog
           title="Delete this moment?"
-          message="This entry and any attached picture will be removed permanently from this device. Export a backup first if you'd like to keep a copy."
+          message="This entry and any attached picture will be removed from its page permanently. Other pages will stay exactly as they are."
           confirmLabel="Delete moment"
           danger
           onConfirm={() => void handleConfirmDelete()}
