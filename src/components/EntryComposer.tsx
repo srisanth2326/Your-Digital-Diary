@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, ImagePlus, Upload, X } from 'lucide-react';
-import { todayIsoDate } from '../db';
-import { extractImageFromDataTransfer, processImageFile } from '../imageUtils';
+import { Camera, ImagePlus, Plus, Upload, X } from 'lucide-react';
+import { generateId, todayIsoDate } from '../db';
+import { extractImagesFromDataTransfer, processImageFile } from '../imageUtils';
 import type { DiaryEntry } from '../types';
 
 const MAX_NOTE_LENGTH = 280;
@@ -15,28 +15,51 @@ export interface EntryDraft {
   imageHeight?: number;
 }
 
+interface BatchItem extends EntryDraft {
+  key: string;
+  previewUrl: string;
+}
+
 interface EntryComposerProps {
   mode: 'create' | 'edit';
   initialEntry?: DiaryEntry;
-  initialFile?: File | null;
-  onSave: (draft: EntryDraft) => Promise<void>;
+  initialFiles?: File[] | null;
+  onSave: (drafts: EntryDraft[]) => Promise<void>;
   onClose: () => void;
 }
 
 export function EntryComposer({
   mode,
   initialEntry,
-  initialFile,
+  initialFiles,
   onSave,
   onClose,
 }: EntryComposerProps) {
-  const [date, setDate] = useState(initialEntry?.date ?? todayIsoDate());
-  const [note, setNote] = useState(initialEntry?.note ?? '');
-  const [imageBlob, setImageBlob] = useState<Blob | undefined>(initialEntry?.imageBlob);
-  const [imageMime, setImageMime] = useState<string | undefined>(initialEntry?.imageMime);
-  const [imageWidth, setImageWidth] = useState<number | undefined>(initialEntry?.imageWidth);
-  const [imageHeight, setImageHeight] = useState<number | undefined>(initialEntry?.imageHeight);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [items, setItems] = useState<BatchItem[]>(() => {
+    if (mode === 'edit' && initialEntry) {
+      return [
+        {
+          key: initialEntry.id,
+          date: initialEntry.date,
+          note: initialEntry.note,
+          imageBlob: initialEntry.imageBlob,
+          imageMime: initialEntry.imageMime,
+          imageWidth: initialEntry.imageWidth,
+          imageHeight: initialEntry.imageHeight,
+          previewUrl: initialEntry.imageBlob ? URL.createObjectURL(initialEntry.imageBlob) : '',
+        },
+      ];
+    }
+    return [
+      {
+        key: generateId(),
+        date: todayIsoDate(),
+        note: '',
+        previewUrl: '',
+      },
+    ];
+  });
+
   const [isDragging, setIsDragging] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -44,43 +67,91 @@ export function EntryComposer({
 
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const previewUrlsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    if (!imageBlob) {
-      setPreviewUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(imageBlob);
-    setPreviewUrl(url);
-    return () => {
-      URL.revokeObjectURL(url);
-    };
-  }, [imageBlob]);
+    const urls = previewUrlsRef.current;
+    items.forEach((item) => {
+      if (item.previewUrl) urls.add(item.previewUrl);
+    });
+  }, [items]);
 
-  async function ingestImage(file: File | Blob) {
+  useEffect(() => {
+    const urls = previewUrlsRef.current;
+    return () => {
+      urls.forEach((url) => URL.revokeObjectURL(url));
+      urls.clear();
+    };
+  }, []);
+
+  async function ingestImages(files: File[]) {
+    if (files.length === 0) return;
     setError(null);
     setProcessing(true);
     try {
-      const processed = await processImageFile(file);
-      setImageBlob(processed.blob);
-      setImageMime(processed.mime);
-      setImageWidth(processed.width);
-      setImageHeight(processed.height);
+      const processedList = await Promise.all(files.map((f) => processImageFile(f)));
+
+      setItems((prev) => {
+        if (mode === 'edit') {
+          const first = processedList[0];
+          const url = URL.createObjectURL(first.blob);
+          return [
+            {
+              ...prev[0],
+              imageBlob: first.blob,
+              imageMime: first.mime,
+              imageWidth: first.width,
+              imageHeight: first.height,
+              previewUrl: url,
+            },
+          ];
+        }
+
+        const next = [...prev];
+        let startIdx = 0;
+        if (next.length === 1 && !next[0].imageBlob) {
+          const first = processedList[0];
+          const url = URL.createObjectURL(first.blob);
+          next[0] = {
+            ...next[0],
+            imageBlob: first.blob,
+            imageMime: first.mime,
+            imageWidth: first.width,
+            imageHeight: first.height,
+            previewUrl: url,
+          };
+          startIdx = 1;
+        }
+
+        const defaultDate = next[0]?.date || todayIsoDate();
+        for (let i = startIdx; i < processedList.length; i++) {
+          const p = processedList[i];
+          next.push({
+            key: generateId(),
+            date: defaultDate,
+            note: '',
+            imageBlob: p.blob,
+            imageMime: p.mime,
+            imageWidth: p.width,
+            imageHeight: p.height,
+            previewUrl: URL.createObjectURL(p.blob),
+          });
+        }
+        return next;
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load that picture.');
+      setError(err instanceof Error ? err.message : 'Could not load one or more pictures.');
     } finally {
       setProcessing(false);
     }
   }
 
-  // Handle pre-dropped or pre-pasted file when opening the composer
   useEffect(() => {
-    if (initialFile) {
-      void ingestImage(initialFile);
+    if (initialFiles && initialFiles.length > 0) {
+      void ingestImages(initialFiles);
     }
-  }, [initialFile]);
+  }, [initialFiles]);
 
-  // Escape to close & Ctrl+V paste support inside composer
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
@@ -89,10 +160,10 @@ export function EntryComposer({
       }
     }
     function handlePaste(e: ClipboardEvent) {
-      const file = extractImageFromDataTransfer(e.clipboardData);
-      if (file) {
+      const files = extractImagesFromDataTransfer(e.clipboardData);
+      if (files.length > 0) {
         e.preventDefault();
-        void ingestImage(file);
+        void ingestImages(files);
       }
     }
     window.addEventListener('keydown', handleKeyDown);
@@ -104,10 +175,10 @@ export function EntryComposer({
   }, [onClose]);
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
+    const fileList = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = '';
-    if (file) {
-      void ingestImage(file);
+    if (fileList.length > 0) {
+      void ingestImages(fileList);
     }
   }
 
@@ -124,46 +195,68 @@ export function EntryComposer({
   function handleDrop(e: React.DragEvent) {
     e.preventDefault();
     setIsDragging(false);
-    const file = extractImageFromDataTransfer(e.dataTransfer);
-    if (file) {
-      void ingestImage(file);
+    const files = extractImagesFromDataTransfer(e.dataTransfer);
+    if (files.length > 0) {
+      void ingestImages(files);
     } else {
-      setError('Drop a picture file (PNG, JPG, WebP, or GIF).');
+      setError('Drop one or more picture files (PNG, JPG, WebP, or GIF).');
     }
   }
 
-  function handleRemoveImage() {
-    setImageBlob(undefined);
-    setImageMime(undefined);
-    setImageWidth(undefined);
-    setImageHeight(undefined);
+  function updateItem(key: string, partial: Partial<BatchItem>) {
+    setItems((prev) => prev.map((item) => (item.key === key ? { ...item, ...partial } : item)));
+  }
+
+  function removeItem(key: string) {
+    setItems((prev) => {
+      if (prev.length === 1) {
+        return [
+          {
+            ...prev[0],
+            imageBlob: undefined,
+            imageMime: undefined,
+            imageWidth: undefined,
+            imageHeight: undefined,
+            previewUrl: '',
+          },
+        ];
+      }
+      return prev.filter((item) => item.key !== key);
+    });
     setError(null);
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!note.trim() && !imageBlob) {
-      setError('Write a short note or add a picture to save this moment.');
+    const validDrafts: EntryDraft[] = items
+      .filter((item) => item.note.trim().length > 0 || Boolean(item.imageBlob))
+      .map((item) => ({
+        date: item.date || todayIsoDate(),
+        note: item.note.trim().slice(0, MAX_NOTE_LENGTH),
+        imageBlob: item.imageBlob,
+        imageMime: item.imageMime,
+        imageWidth: item.imageWidth,
+        imageHeight: item.imageHeight,
+      }));
+
+    if (validDrafts.length === 0) {
+      setError('Write a short note or add at least one picture to save.');
       return;
     }
+
     setSaving(true);
     setError(null);
     try {
-      await onSave({
-        date: date || todayIsoDate(),
-        note: note.trim().slice(0, MAX_NOTE_LENGTH),
-        imageBlob,
-        imageMime,
-        imageWidth,
-        imageHeight,
-      });
+      await onSave(validDrafts);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save this moment.');
+      setError(err instanceof Error ? err.message : 'Could not save your moments.');
       setSaving(false);
     }
   }
 
-  const remaining = MAX_NOTE_LENGTH - note.length;
+  const isBatch = mode === 'create' && items.length > 1;
+  const single = items[0];
+  const singleRemaining = MAX_NOTE_LENGTH - (single?.note.length ?? 0);
 
   return (
     <div
@@ -176,7 +269,7 @@ export function EntryComposer({
       }}
     >
       <form
-        className="modal-card"
+        className={`modal-card ${isBatch ? 'modal-card-wide' : ''}`}
         onSubmit={handleSubmit}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -184,7 +277,11 @@ export function EntryComposer({
       >
         <div className="modal-header">
           <h2 id="composer-title" className="modal-title">
-            {mode === 'create' ? 'Save a good moment' : 'Edit this moment'}
+            {mode === 'edit'
+              ? 'Edit this moment'
+              : isBatch
+                ? `Add ${items.length} moments`
+                : 'Save a good moment'}
           </h2>
           <button
             type="button"
@@ -196,107 +293,213 @@ export function EntryComposer({
           </button>
         </div>
 
-        <div className="field-group">
-          <label htmlFor="entry-date" className="field-label">
-            Date
-          </label>
-          <input
-            id="entry-date"
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-            className="text-input"
-            required
-          />
-        </div>
+        {!isBatch ? (
+          <>
+            <div className="field-group">
+              <label htmlFor="entry-date" className="field-label">
+                Date
+              </label>
+              <input
+                id="entry-date"
+                type="date"
+                value={single.date}
+                onChange={(e) => updateItem(single.key, { date: e.target.value })}
+                className="text-input"
+                required
+              />
+            </div>
 
-        <div className="field-group">
-          <div className="field-row-between">
-            <label htmlFor="entry-note" className="field-label">
-              Note
-            </label>
-            <span
-              className={`char-counter ${
-                remaining <= 0 ? 'is-limit' : remaining <= 30 ? 'is-near' : ''
-              }`}
-              aria-live="polite"
-            >
-              {note.length} / {MAX_NOTE_LENGTH}
-            </span>
-          </div>
-          <textarea
-            id="entry-note"
-            maxLength={MAX_NOTE_LENGTH}
-            value={note}
-            onChange={(e) => setNote(e.target.value.slice(0, MAX_NOTE_LENGTH))}
-            placeholder="Write a kind message, a win, or what made today bright..."
-            className="text-area text-area-hand"
-          />
-        </div>
+            <div className="field-group">
+              <div className="field-row-between">
+                <label htmlFor="entry-note" className="field-label">
+                  Note
+                </label>
+                <span
+                  className={`char-counter ${
+                    singleRemaining <= 0 ? 'is-limit' : singleRemaining <= 30 ? 'is-near' : ''
+                  }`}
+                  aria-live="polite"
+                >
+                  {single.note.length} / {MAX_NOTE_LENGTH}
+                </span>
+              </div>
+              <textarea
+                id="entry-note"
+                maxLength={MAX_NOTE_LENGTH}
+                value={single.note}
+                onChange={(e) =>
+                  updateItem(single.key, { note: e.target.value.slice(0, MAX_NOTE_LENGTH) })
+                }
+                placeholder="Write a kind message, a win, or what made today bright..."
+                className="text-area text-area-hand"
+              />
+            </div>
 
-        <div className="field-group">
-          <span className="field-label">Picture (optional)</span>
+            <div className="field-group">
+              <span className="field-label">
+                {mode === 'edit' ? 'Picture (optional)' : 'Pictures (add 1 or several at once)'}
+              </span>
 
-          {previewUrl ? (
-            <div className="image-preview-wrap">
-              <img src={previewUrl} alt="Selected moment preview" />
+              {single.previewUrl ? (
+                <div className="image-preview-stack">
+                  <div className="image-preview-wrap">
+                    <img src={single.previewUrl} alt="Selected moment preview" />
+                    <button
+                      type="button"
+                      className="image-preview-remove"
+                      onClick={() => removeItem(single.key)}
+                      aria-label="Remove picture"
+                      title="Remove picture"
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                  {mode === 'create' && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => uploadInputRef.current?.click()}
+                      disabled={processing}
+                      style={{ alignSelf: 'flex-start' }}
+                    >
+                      <Plus size={15} aria-hidden="true" />
+                      <span>Add more photos</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className={`image-dropzone ${isDragging ? 'is-dragging' : ''}`}>
+                  <ImagePlus size={26} color="var(--ink-secondary)" aria-hidden="true" />
+                  <div className="image-dropzone-actions">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => uploadInputRef.current?.click()}
+                      disabled={processing}
+                    >
+                      <Upload size={15} aria-hidden="true" />
+                      <span>Upload</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => cameraInputRef.current?.click()}
+                      disabled={processing}
+                    >
+                      <Camera size={15} aria-hidden="true" />
+                      <span>Camera</span>
+                    </button>
+                  </div>
+                  <p className="image-dropzone-hint">
+                    {processing
+                      ? 'Preparing pictures...'
+                      : mode === 'edit'
+                        ? 'Paste a screenshot (Ctrl+V / Cmd+V) or drag & drop a file here'
+                        : 'Select, paste, or drag & drop one or several pictures at once'}
+                  </p>
+                </div>
+              )}
+            </div>
+          </>
+        ) : (
+          <div className="batch-section">
+            <div className="batch-toolbar">
+              <span className="batch-hint">
+                Each photo gets its own date and note. Up to 4 appear per page.
+              </span>
               <button
                 type="button"
-                className="image-preview-remove"
-                onClick={handleRemoveImage}
-                aria-label="Remove picture"
-                title="Remove picture"
+                className="btn btn-secondary btn-sm"
+                onClick={() => uploadInputRef.current?.click()}
+                disabled={processing}
               >
-                <X size={16} />
+                <Plus size={14} aria-hidden="true" />
+                <span>Add more</span>
               </button>
             </div>
-          ) : (
-            <div className={`image-dropzone ${isDragging ? 'is-dragging' : ''}`}>
-              <ImagePlus size={26} color="var(--ink-secondary)" aria-hidden="true" />
-              <div className="image-dropzone-actions">
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => uploadInputRef.current?.click()}
-                  disabled={processing}
-                >
-                  <Upload size={15} aria-hidden="true" />
-                  <span>Upload</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => cameraInputRef.current?.click()}
-                  disabled={processing}
-                >
-                  <Camera size={15} aria-hidden="true" />
-                  <span>Camera</span>
-                </button>
-              </div>
-              <p className="image-dropzone-hint">
-                {processing
-                  ? 'Preparing picture...'
-                  : 'Or paste a screenshot (Ctrl+V / Cmd+V) or drag & drop a file here'}
-              </p>
-            </div>
-          )}
 
-          <input
-            ref={uploadInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handleFileChange}
-            className="sr-only"
-          />
-          <input
-            ref={cameraInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            onChange={handleFileChange}
-            className="sr-only"
-          />
-        </div>
+            <div className={`batch-list ${isDragging ? 'is-dragging' : ''}`}>
+              {items.map((item, idx) => {
+                const rem = MAX_NOTE_LENGTH - item.note.length;
+                return (
+                  <div className="batch-item-card" key={item.key}>
+                    <div className="batch-thumb-wrap">
+                      {item.previewUrl ? (
+                        <img src={item.previewUrl} alt={`Photo ${idx + 1} preview`} />
+                      ) : (
+                        <ImagePlus size={22} color="var(--ink-muted)" aria-hidden="true" />
+                      )}
+                      <span className="batch-index-badge">{idx + 1}</span>
+                    </div>
+
+                    <div className="batch-fields">
+                      <div className="field-row-between">
+                        <input
+                          type="date"
+                          aria-label={`Date for photo ${idx + 1}`}
+                          value={item.date}
+                          onChange={(e) => updateItem(item.key, { date: e.target.value })}
+                          className="text-input batch-date-input"
+                          required
+                        />
+                        <span
+                          className={`char-counter ${
+                            rem <= 0 ? 'is-limit' : rem <= 30 ? 'is-near' : ''
+                          }`}
+                        >
+                          {item.note.length} / {MAX_NOTE_LENGTH}
+                        </span>
+                      </div>
+                      <textarea
+                        maxLength={MAX_NOTE_LENGTH}
+                        aria-label={`Note for photo ${idx + 1}`}
+                        value={item.note}
+                        onChange={(e) =>
+                          updateItem(item.key, { note: e.target.value.slice(0, MAX_NOTE_LENGTH) })
+                        }
+                        placeholder="Add a short note for this photo..."
+                        className="text-area text-area-hand batch-note-input"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-icon batch-remove-btn"
+                      onClick={() => removeItem(item.key)}
+                      aria-label={`Remove photo ${idx + 1}`}
+                      title="Remove photo"
+                    >
+                      <X size={17} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <input
+          ref={uploadInputRef}
+          type="file"
+          accept="image/*"
+          multiple={mode === 'create'}
+          onChange={handleFileChange}
+          className="sr-only"
+        />
+        <input
+          ref={cameraInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={handleFileChange}
+          className="sr-only"
+        />
+
+        {processing && (
+          <div className="info-banner" role="status">
+            Preparing pictures...
+          </div>
+        )}
 
         {error && (
           <div className="error-banner" role="alert">
@@ -309,7 +512,13 @@ export function EntryComposer({
             Cancel
           </button>
           <button type="submit" className="btn btn-primary" disabled={saving || processing}>
-            {saving ? 'Saving...' : mode === 'create' ? 'Save moment' : 'Save changes'}
+            {saving
+              ? 'Saving...'
+              : mode === 'edit'
+                ? 'Save changes'
+                : isBatch
+                  ? `Save all ${items.length} moments`
+                  : 'Save moment'}
           </button>
         </div>
       </form>

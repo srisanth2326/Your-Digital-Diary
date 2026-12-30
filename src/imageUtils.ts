@@ -118,24 +118,29 @@ export async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
   return res.blob();
 }
 
-export function extractImageFromDataTransfer(dataTransfer: DataTransfer | null): File | null {
-  if (!dataTransfer) return null;
+export function extractImagesFromDataTransfer(dataTransfer: DataTransfer | null): File[] {
+  if (!dataTransfer) return [];
+  const files: File[] = [];
   if (dataTransfer.items) {
     for (let i = 0; i < dataTransfer.items.length; i++) {
       const item = dataTransfer.items[i];
       if (item.kind === 'file' && item.type.startsWith('image/')) {
         const file = item.getAsFile();
-        if (file) return file;
+        if (file) files.push(file);
       }
     }
   }
-  if (dataTransfer.files) {
+  if (files.length === 0 && dataTransfer.files) {
     for (let i = 0; i < dataTransfer.files.length; i++) {
       const file = dataTransfer.files[i];
       if (file.type.startsWith('image/')) {
-        return file;
+        files.push(file);
       }
     }
   }
-  return null;
+  return files;
+}
+
+export function extractImageFromDataTransfer(dataTransfer: DataTransfer | null): File | null {
+  return extractImagesFromDataTransfer(dataTransfer)[0] ?? null;
 }

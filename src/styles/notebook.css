@@ -140,7 +140,6 @@
   z-index: 2;
 }
 
-/* Spine hinge groove */
 .closed-book-cover::before {
   content: '';
   position: absolute;
@@ -157,7 +156,6 @@
   pointer-events: none;
 }
 
-/* Fine debossed cover border */
 .closed-book-cover::after {
   content: '';
   position: absolute;
@@ -247,7 +245,6 @@
   width: 17px;
 }
 
-/* Opening animation: band slides right, cover swings open */
 .closed-book-btn.is-opening .closed-book-band {
   transform: translateX(46px) scaleX(0.86);
   opacity: 0;
@@ -281,7 +278,7 @@
 }
 
 /* =========================================================
-   Open Notebook Spread (Desktop 2-page / Mobile 1-page)
+   Open Notebook with Realistic StPageFlip Curl Engine
    ========================================================= */
 
 .open-notebook-wrap {
@@ -290,14 +287,14 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 30px;
-  animation: notebookReveal 0.42s var(--ease-book);
+  gap: 28px;
+  animation: notebookReveal 0.4s var(--ease-book);
 }
 
 @keyframes notebookReveal {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.975);
+    transform: translateY(10px) scale(0.98);
   }
   to {
     opacity: 1;
@@ -305,9 +302,26 @@
   }
 }
 
-.open-book-shell {
+.open-book-outer {
   position: relative;
   width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.flipbook-shell {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.flipbook-cover-frame {
+  position: relative;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
   padding: 12px 14px 16px;
   border-radius: 14px;
   background-color: var(--cover-base);
@@ -315,28 +329,54 @@
     linear-gradient(
       90deg,
       var(--cover-base-dark) 0%,
-      var(--cover-base) 20%,
+      var(--cover-base) 18%,
       var(--cover-highlight) 50%,
-      var(--cover-base) 80%,
+      var(--cover-base) 82%,
       var(--cover-base-dark) 100%
     );
   box-shadow:
-    0 26px 55px rgba(34, 21, 10, 0.34),
+    0 26px 56px rgba(34, 21, 10, 0.34),
     0 8px 18px rgba(34, 21, 10, 0.2),
     inset 0 1px 1px rgba(255, 255, 255, 0.18),
-    inset 0 -2px 4px rgba(0, 0, 0, 0.25);
-  perspective: 2200px;
-  touch-action: pan-y;
+    inset 0 -2px 5px rgba(0, 0, 0, 0.26);
+  max-width: 100%;
 }
 
-/* Ribbon draped inside along center seam on desktop, bottom on mobile */
+.flipbook-stage {
+  position: relative;
+  border-radius: 6px;
+  background: var(--paper-edge);
+  padding: 0 3px 4px;
+  box-shadow:
+    inset 0 0 0 1px rgba(122, 92, 56, 0.24),
+    0 3px 8px rgba(42, 28, 14, 0.22);
+  overflow: visible;
+}
+
+.flipbook-mount {
+  position: relative;
+}
+
+.flipbook-mount .stf__wrapper {
+  overflow: visible;
+}
+
+.flipbook-mount .stf__block {
+  border-radius: 5px;
+  overflow: visible;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Silk ribbon bookmark peeking beneath the open book */
 .open-book-ribbon {
   position: absolute;
   bottom: -24px;
   left: 50%;
   transform: translateX(-50%);
   width: 16px;
-  height: 36px;
+  height: 34px;
   background: linear-gradient(
     90deg,
     var(--cover-ribbon-shadow) 0%,
@@ -346,343 +386,363 @@
   );
   clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 76%, 0 100%);
   box-shadow: 0 5px 10px rgba(30, 18, 9, 0.24);
-  z-index: 6;
+  z-index: 25;
   pointer-events: none;
 }
 
-.open-book-pages-frame {
-  position: relative;
-  border-radius: 8px;
-  background: var(--paper-edge);
-  padding: 0 4px 5px;
-  box-shadow:
-    inset 0 0 0 1px rgba(122, 92, 56, 0.22),
-    0 2px 6px rgba(42, 28, 14, 0.2);
-}
-
-.open-spread {
-  position: relative;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  min-height: min(64vh, 520px);
-  border-radius: 6px;
+/* Each StPageFlip leaf */
+.diary-flip-page {
   background-color: var(--paper-base);
   overflow: hidden;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
-  transform-style: preserve-3d;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px rgba(132, 104, 68, 0.14);
+  cursor: grab;
 }
 
-/* Center spine gutter shadow for two-page spread */
-.open-spread::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 50%;
-  width: 38px;
-  transform: translateX(-50%);
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(92, 68, 40, 0.14) 38%,
-    rgba(66, 46, 24, 0.28) 50%,
-    rgba(92, 68, 40, 0.14) 62%,
-    transparent 100%
-  );
-  pointer-events: none;
-  z-index: 3;
+.diary-flip-page:active {
+  cursor: grabbing;
 }
 
-/* Page-turn animation overlay */
-.page-turn-next {
-  animation: pageTurnNext 0.42s var(--ease-book);
-}
-
-.page-turn-prev {
-  animation: pageTurnPrev 0.42s var(--ease-book);
-}
-
-@keyframes pageTurnNext {
-  0% {
-    opacity: 0.35;
-    transform: perspective(1600px) rotateY(-12deg) translateX(22px);
-  }
-  100% {
-    opacity: 1;
-    transform: perspective(1600px) rotateY(0deg) translateX(0);
-  }
-}
-
-@keyframes pageTurnPrev {
-  0% {
-    opacity: 0.35;
-    transform: perspective(1600px) rotateY(12deg) translateX(-22px);
-  }
-  100% {
-    opacity: 1;
-    transform: perspective(1600px) rotateY(0deg) translateX(0);
-  }
-}
-
-/* Individual paper page styling */
-.spread-page {
-  position: relative;
-  padding: 28px 32px 26px;
+/* Warm archival paper surface & back-of-page spine shading */
+.flip-page-inner {
+  width: 100%;
+  height: 100%;
   display: flex;
   flex-direction: column;
+  padding: 16px 18px 12px;
+  position: relative;
   background-color: var(--paper-base);
-}
-
-.spread-page-left {
-  padding-right: 36px;
   background-image:
-    radial-gradient(circle at 10% 10%, rgba(255, 255, 255, 0.55) 0%, transparent 55%),
-    linear-gradient(90deg, #ede0c6 0%, var(--paper-base) 12%, var(--paper-base) 100%);
-  align-items: center;
-  justify-content: center;
-}
-
-.spread-page-right {
-  padding-left: 38px;
-  background-image:
-    linear-gradient(90deg, rgba(235, 221, 194, 0.48) 0%, var(--paper-base) 10%, var(--paper-base) 92%, #efe3cb 100%),
+    radial-gradient(circle at 20% 12%, rgba(255, 255, 255, 0.5) 0%, transparent 55%),
     repeating-linear-gradient(
       0deg,
       transparent 0px,
-      transparent 31px,
-      var(--paper-rule) 31px,
-      var(--paper-rule) 32px
+      transparent 29px,
+      var(--paper-rule) 29px,
+      var(--paper-rule) 30px
     );
-  background-position: 0 0, 0 58px;
+  background-position: 0 0, 0 42px;
 }
 
-/* Faint warm vertical margin line on note page */
-.spread-page-right::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 24px;
-  width: 1px;
-  background: var(--paper-margin);
-  opacity: 0.4;
-  pointer-events: none;
-}
-
-/* Polaroid / taped photo presentation */
-.photo-mount {
-  position: relative;
-  max-width: 100%;
-  background: #fffdf8;
-  padding: 10px 10px 18px;
-  border-radius: 3px;
+/* Left page has realistic inner binding shadow on its RIGHT edge */
+.flip-page-inner.is-left {
+  padding-right: 22px;
   box-shadow:
-    0 10px 24px rgba(56, 38, 19, 0.18),
-    0 2px 6px rgba(56, 38, 19, 0.1);
-  transform: rotate(-1.2deg);
-  transition: transform 0.28s var(--ease-book), box-shadow 0.28s var(--ease-soft);
+    inset -22px 0 28px -18px rgba(72, 50, 26, 0.3),
+    inset 8px 0 14px -10px rgba(132, 104, 68, 0.16);
+  background-image:
+    linear-gradient(270deg, rgba(196, 174, 140, 0.34) 0%, transparent 10%),
+    radial-gradient(circle at 18% 12%, rgba(255, 255, 255, 0.48) 0%, transparent 55%),
+    repeating-linear-gradient(
+      0deg,
+      transparent 0px,
+      transparent 29px,
+      var(--paper-rule) 29px,
+      var(--paper-rule) 30px
+    );
+  background-position: 0 0, 0 0, 0 42px;
 }
 
-.photo-mount:hover {
-  transform: rotate(0deg) scale(1.015);
+/* Right page has realistic inner binding shadow on its LEFT edge */
+.flip-page-inner.is-right {
+  padding-left: 22px;
   box-shadow:
-    0 14px 30px rgba(56, 38, 19, 0.22),
-    0 4px 10px rgba(56, 38, 19, 0.12);
+    inset 22px 0 28px -18px rgba(72, 50, 26, 0.3),
+    inset -8px 0 14px -10px rgba(132, 104, 68, 0.16);
+  background-image:
+    linear-gradient(90deg, rgba(196, 174, 140, 0.34) 0%, transparent 10%),
+    radial-gradient(circle at 82% 12%, rgba(255, 255, 255, 0.48) 0%, transparent 55%),
+    repeating-linear-gradient(
+      0deg,
+      transparent 0px,
+      transparent 29px,
+      var(--paper-rule) 29px,
+      var(--paper-rule) 30px
+    );
+  background-position: 0 0, 0 0, 0 42px;
 }
 
-/* Soft translucent washi tape strip at top */
-.photo-mount::before {
-  content: '';
-  position: absolute;
-  top: -11px;
-  left: 50%;
-  transform: translateX(-50%) rotate(1.8deg);
-  width: 78px;
-  height: 22px;
-  background: rgba(219, 196, 152, 0.66);
-  border: 1px solid rgba(176, 146, 98, 0.24);
-  box-shadow: 0 2px 4px rgba(60, 40, 20, 0.08);
-  pointer-events: none;
+.flip-page-inner.is-single {
+  box-shadow:
+    inset 16px 0 20px -16px rgba(72, 50, 26, 0.25),
+    inset -6px 0 12px -10px rgba(132, 104, 68, 0.16);
+  padding: 14px 14px 10px;
 }
 
-.photo-zoom-btn {
-  display: block;
-  border: none;
-  padding: 0;
-  background: transparent;
-  position: relative;
-  overflow: hidden;
-  border-radius: 2px;
-  max-width: 100%;
-}
-
-.photo-zoom-btn img {
-  display: block;
-  max-width: 100%;
-  max-height: min(46vh, 360px);
-  width: auto;
-  height: auto;
-  object-fit: contain;
-  border-radius: 2px;
-}
-
-.photo-zoom-pill {
-  position: absolute;
-  right: 8px;
-  bottom: 8px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 0.72rem;
-  font-weight: 600;
-  padding: 5px 9px;
-  border-radius: var(--radius-pill);
-  background: rgba(34, 24, 15, 0.72);
-  color: #fbf5e7;
-  backdrop-filter: blur(4px);
-  opacity: 0.9;
-  transition: opacity 0.2s var(--ease-soft);
-}
-
-.photo-zoom-btn:hover .photo-zoom-pill {
-  opacity: 1;
-}
-
-/* Text-only left page keepsake card */
-.keepsake-plate {
-  width: 100%;
-  max-width: 280px;
-  padding: 34px 24px;
-  border-radius: 10px;
-  border: 1.5px dashed rgba(138, 115, 94, 0.34);
-  background: rgba(246, 236, 214, 0.55);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  gap: 12px;
-  color: var(--ink-secondary);
-}
-
-.keepsake-date-big {
-  font-family: var(--font-hand);
-  font-size: clamp(2rem, 4vw, 2.7rem);
-  line-height: 1;
-  color: var(--ink-primary);
-}
-
-.keepsake-month {
-  font-family: var(--font-hand);
-  font-size: 1.25rem;
-  color: var(--ink-secondary);
-}
-
-.keepsake-caption {
-  font-size: 0.82rem;
-  color: var(--ink-muted);
-  margin: 4px 0 0;
-}
-
-/* Note page content */
-.entry-date-header {
+.flip-page-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 18px;
-  padding-bottom: 10px;
+  padding-bottom: 6px;
+  margin-bottom: 10px;
   border-bottom: 1px solid rgba(114, 92, 68, 0.2);
+  flex-shrink: 0;
 }
 
-.entry-date-label {
+.flip-page-label {
   font-family: var(--font-hand);
-  font-size: 1.28rem;
+  font-size: 1.05rem;
   color: var(--ink-secondary);
-  margin: 0;
 }
 
-.entry-number-chip {
-  font-size: 0.74rem;
+.flip-page-count {
+  font-size: 0.72rem;
   font-weight: 600;
   color: var(--ink-muted);
   letter-spacing: 0.03em;
-  white-space: nowrap;
 }
 
-.entry-note-body {
-  flex: 1;
-  display: flex;
-  align-items: flex-start;
-  padding: 6px 0 18px;
-}
-
-.entry-note-text {
-  margin: 0;
-  font-family: var(--font-hand);
-  font-size: clamp(1.32rem, 2.3vw, 1.62rem);
-  line-height: 1.56;
-  color: var(--ink-primary);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.entry-note-placeholder {
-  margin: 0;
-  font-family: var(--font-hand);
-  font-size: 1.2rem;
-  color: var(--ink-muted);
-  font-style: italic;
-}
-
-.entry-actions-row {
+.flip-page-footer {
   margin-top: auto;
+  padding-top: 6px;
   display: flex;
-  align-items: center;
   justify-content: flex-end;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid rgba(114, 92, 68, 0.14);
+  flex-shrink: 0;
 }
 
-/* Empty diary spread */
-.empty-spread-page {
-  grid-column: 1 / -1;
-  min-height: min(56vh, 440px);
+.flip-corner-cue {
+  font-size: 0.68rem;
+  color: var(--ink-muted);
+  opacity: 0.75;
+}
+
+/* Blank & Trailing Page */
+.flip-blank-body {
+  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   text-align: center;
-  padding: 36px 24px;
-  gap: 14px;
-  background-image:
-    radial-gradient(circle at center, rgba(255, 255, 255, 0.65) 0%, transparent 65%),
-    repeating-linear-gradient(
-      0deg,
-      transparent 0px,
-      transparent 31px,
-      var(--paper-rule) 31px,
-      var(--paper-rule) 32px
-    );
+  padding: 18px 14px;
+  gap: 10px;
 }
 
-.empty-spread-title {
+.flip-blank-title {
   margin: 0;
   font-family: var(--font-hand);
-  font-size: clamp(1.7rem, 4vw, 2.2rem);
+  font-size: clamp(1.3rem, 3vw, 1.7rem);
   color: var(--ink-primary);
 }
 
-.empty-spread-desc {
+.flip-blank-desc {
   margin: 0;
-  max-width: 390px;
+  max-width: 260px;
+  font-size: 0.86rem;
+  line-height: 1.48;
   color: var(--ink-secondary);
-  line-height: 1.5;
-  font-size: 0.96rem;
 }
 
-/* Edge flip zones on desktop */
+/* =========================================================
+   2x2 Multi-Photo Grid (No Stretching / No Cropping!)
+   ========================================================= */
+
+.page-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.page-grid-1 {
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr;
+}
+
+.page-grid-2 {
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr 1fr;
+}
+
+.page-grid-4 {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+}
+
+.grid-tile {
+  min-width: 0;
+  min-height: 0;
+  background: #fffdf8;
+  border-radius: 6px;
+  padding: 6px 6px 6px;
+  border: 1px solid rgba(114, 92, 68, 0.16);
+  box-shadow:
+    0 4px 10px rgba(56, 38, 19, 0.11),
+    0 1px 2px rgba(56, 38, 19, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow: hidden;
+  transition: box-shadow 0.2s var(--ease-soft);
+}
+
+.grid-tile:hover {
+  box-shadow:
+    0 6px 14px rgba(56, 38, 19, 0.16),
+    0 2px 4px rgba(56, 38, 19, 0.1);
+}
+
+/* Photo slot keeps exact natural shape with object-fit: contain! */
+.grid-photo-tap {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f5ecda;
+  border-radius: 4px;
+  overflow: hidden;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.grid-photo-tap img {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.grid-zoom-badge {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(34, 24, 15, 0.68);
+  color: #fbf5e7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+/* Text-only keepsake card inside the 2x2 grid */
+.grid-keepsake-body {
+  flex: 1;
+  min-height: 0;
+  padding: 10px 9px;
+  background: rgba(246, 236, 214, 0.56);
+  border: 1px dashed rgba(138, 115, 94, 0.3);
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.grid-keepsake-icon {
+  color: var(--ink-secondary);
+  flex-shrink: 0;
+}
+
+.grid-keepsake-note {
+  margin: 0;
+  font-family: var(--font-hand);
+  font-size: 1.15rem;
+  line-height: 1.38;
+  color: var(--ink-primary);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
+}
+
+.grid-tile.is-compact .grid-keepsake-note {
+  font-size: 0.9rem;
+  line-height: 1.3;
+  -webkit-line-clamp: 4;
+}
+
+.grid-tile-meta {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 0 2px;
+}
+
+.grid-tile-text {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.grid-tile-date {
+  font-family: var(--font-hand);
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.grid-tile-note {
+  margin: 0;
+  font-family: var(--font-hand);
+  font-size: 0.82rem;
+  line-height: 1.24;
+  color: var(--ink-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.grid-tile.is-compact .grid-tile-note {
+  font-size: 0.74rem;
+  -webkit-line-clamp: 1;
+}
+
+.grid-tile-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.grid-action-btn {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: background 0.14s var(--ease-soft), color 0.14s var(--ease-soft);
+}
+
+.grid-action-btn:hover {
+  background: rgba(98, 78, 61, 0.12);
+  color: var(--ink-primary);
+}
+
+.grid-action-btn.is-danger:hover {
+  background: rgba(165, 45, 42, 0.12);
+  color: var(--danger);
+}
+
+/* Desktop edge flip buttons */
 .edge-flip-btn {
   position: absolute;
   top: 50%;
@@ -691,7 +751,7 @@
   height: 76px;
   border: 1px solid rgba(98, 78, 61, 0.22);
   border-radius: 10px;
-  background: rgba(252, 247, 237, 0.88);
+  background: rgba(252, 247, 237, 0.9);
   color: var(--ink-primary);
   display: flex;
   align-items: center;
@@ -699,7 +759,7 @@
   box-shadow: 0 6px 18px rgba(42, 26, 12, 0.16);
   backdrop-filter: blur(6px);
   transition: transform 0.2s var(--ease-soft), background 0.2s var(--ease-soft), opacity 0.2s var(--ease-soft);
-  z-index: 8;
+  z-index: 30;
 }
 
 .edge-flip-btn:hover:not(:disabled) {
@@ -713,73 +773,28 @@
 }
 
 .edge-flip-prev {
-  left: -52px;
+  left: -46px;
 }
 
 .edge-flip-next {
-  right: -52px;
+  right: -46px;
 }
 
-@media (max-width: 1140px) {
+@media (max-width: 1120px) {
   .edge-flip-prev {
-    left: -18px;
+    left: -12px;
   }
 
   .edge-flip-next {
-    right: -18px;
+    right: -12px;
   }
 }
 
 /* Mobile single-page responsive layout */
 @media (max-width: 767px) {
-  .open-book-shell {
+  .flipbook-cover-frame {
     padding: 8px 8px 12px;
     border-radius: 12px;
-  }
-
-  .open-spread {
-    grid-template-columns: 1fr;
-    min-height: 62dvh;
-  }
-
-  .open-spread::after {
-    display: none;
-  }
-
-  .spread-page {
-    padding: 20px 18px 18px;
-  }
-
-  .spread-page-left {
-    padding: 24px 18px 12px;
-    background-image: linear-gradient(180deg, #f3e8d0 0%, var(--paper-base) 16%, var(--paper-base) 100%);
-    border-bottom: 1px dashed rgba(138, 115, 94, 0.22);
-  }
-
-  .spread-page-left.is-text-only {
-    display: none;
-  }
-
-  .spread-page-right {
-    padding: 16px 20px 18px;
-    background-position: 0 0, 0 46px;
-  }
-
-  .spread-page-right::before {
-    display: none;
-  }
-
-  .photo-mount {
-    transform: rotate(-0.6deg);
-    padding: 7px 7px 12px;
-  }
-
-  .photo-zoom-btn img {
-    max-height: 36dvh;
-  }
-
-  .edge-flip-btn {
-    display: none;
   }
 
   .open-book-ribbon {
@@ -789,12 +804,29 @@
     height: 28px;
   }
 
+  .page-grid {
+    gap: 8px;
+  }
+
+  .grid-tile {
+    padding: 5px;
+  }
+
+  .grid-action-btn {
+    width: 26px;
+    height: 26px;
+  }
+
+  .edge-flip-btn {
+    display: none;
+  }
+
   .open-notebook-wrap {
-    gap: 30px;
+    gap: 28px;
   }
 }
 
-/* Drop target overlay when dragging a photo onto the open book */
+/* Drop target overlay */
 .drop-overlay {
   position: fixed;
   inset: 14px;
@@ -825,7 +857,6 @@
   .closed-book-band,
   .closed-book-ribbon,
   .closed-book-shadow,
-  .photo-mount,
   .edge-flip-btn,
   .open-notebook-wrap {
     transition-duration: 0.01ms !important;
@@ -844,16 +875,6 @@
   .closed-book-btn.is-opening .closed-book-band {
     transform: none;
     opacity: 0;
-  }
-
-  @keyframes pageTurnNext {
-    from { opacity: 0.45; }
-    to { opacity: 1; }
-  }
-
-  @keyframes pageTurnPrev {
-    from { opacity: 0.45; }
-    to { opacity: 1; }
   }
 
   @keyframes notebookReveal {

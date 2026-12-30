@@ -1,14 +1,27 @@
 import { useEffect, useState } from 'react';
-import { RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Pencil, RotateCcw, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import type { DiaryEntry } from '../types';
 
 interface ImageLightboxProps {
   src: string;
-  alt: string;
-  caption?: string;
+  entry: DiaryEntry;
+  onEdit?: (entry: DiaryEntry) => void;
+  onDelete?: (entry: DiaryEntry) => void;
   onClose: () => void;
 }
 
-export function ImageLightbox({ src, alt, caption, onClose }: ImageLightboxProps) {
+function formatDate(isoDate: string): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  if (!y || !m || !d) return isoDate;
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+export function ImageLightbox({ src, entry, onEdit, onDelete, onClose }: ImageLightboxProps) {
   const [zoom, setZoom] = useState(1);
 
   useEffect(() => {
@@ -39,9 +52,7 @@ export function ImageLightbox({ src, alt, caption, onClose }: ImageLightboxProps
       }}
     >
       <div className="lightbox-toolbar">
-        <span style={{ fontSize: '0.86rem', opacity: 0.88, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {caption || 'Saved picture'}
-        </span>
+        <span className="lightbox-date-label">{formatDate(entry.date)}</span>
         <div className="lightbox-controls">
           <button
             type="button"
@@ -93,11 +104,47 @@ export function ImageLightbox({ src, alt, caption, onClose }: ImageLightboxProps
       >
         <img
           src={src}
-          alt={alt}
+          alt={entry.note || `Moment saved on ${formatDate(entry.date)}`}
           className={`lightbox-img ${isZoomed ? 'is-zoomed' : ''}`}
           style={isZoomed ? { width: `${zoom * 100}%`, maxWidth: 'none' } : undefined}
           onClick={() => setZoom((z) => (z > 1 ? 1 : 2))}
         />
+      </div>
+
+      <div className="lightbox-caption-bar">
+        <p className="lightbox-note-text">
+          {entry.note.trim() ? entry.note : 'Saved picture moment'}
+        </p>
+        {(onEdit || onDelete) && (
+          <div className="lightbox-controls">
+            {onEdit && (
+              <button
+                type="button"
+                className="lightbox-btn"
+                onClick={() => {
+                  onClose();
+                  onEdit(entry);
+                }}
+              >
+                <Pencil size={14} aria-hidden="true" />
+                <span>Edit</span>
+              </button>
+            )}
+            {onDelete && (
+              <button
+                type="button"
+                className="lightbox-btn lightbox-btn-danger"
+                onClick={() => {
+                  onClose();
+                  onDelete(entry);
+                }}
+              >
+                <Trash2 size={14} aria-hidden="true" />
+                <span>Delete</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

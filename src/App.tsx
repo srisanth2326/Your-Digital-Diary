@@ -3,6 +3,7 @@ import { BookMarked, ImagePlus, Lock, Settings, WifiOff } from 'lucide-react';
 import { coverCssVars, resolveCoverTheme } from './colors';
 import { ClosedNotebook } from './components/ClosedNotebook';
 import { ConfirmDialog } from './components/ConfirmDialog';
+import { PAGE_SIZE } from './components/DiaryGridPage';
 import { EntryComposer, type EntryDraft } from './components/EntryComposer';
 import { ImageLightbox } from './components/ImageLightbox';
 import { OpenNotebook } from './components/OpenNotebook';
@@ -20,7 +21,7 @@ import {
   sortEntries,
   todayIsoDate,
 } from './db';
-import { extractImageFromDataTransfer } from './imageUtils';
+import { extractImagesFromDataTransfer } from './imageUtils';
 import type { BackupPayload, CoverChoice, DiaryEntry, DiarySettings } from './types';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -34,15 +35,14 @@ export function App() {
   const [rawEntries, setRawEntries] = useState<DiaryEntry[]>([]);
   const [isOpen, setIsOpen] = useState(false);
   const [isOpening, setIsOpening] = useState(false);
-  const [currentIndex, setCurrentIndex] = useState(0);
 
   const [composerState, setComposerState] = useState<
-    | { mode: 'create'; initialFile?: File | null }
+    | { mode: 'create'; initialFiles?: File[] | null }
     | { mode: 'edit'; entry: DiaryEntry }
     | null
   >(null);
   const [deleteTarget, setDeleteTarget] = useState<DiaryEntry | null>(null);
-  const [lightbox, setLightbox] = useState<{ src: string; alt: string; caption?: string } | null>(null);
+  const [lightbox, setLightbox] = useState<{ src: string; entry: DiaryEntry } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [draggingGlobal, setDraggingGlobal] = useState(false);
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
@@ -51,6 +51,7 @@ export function App() {
 
   const dragDepthRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
+  const targetPageRef = useRef<number | null>(null);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -58,7 +59,7 @@ export function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
   }, []);
 
-  // Load saved diary from IndexedDB
+  // Load saved diary from IndexedDB (keeps all existing entries intact)
   useEffect(() => {
     let active = true;
     (async () => {
@@ -129,42 +130,24 @@ export function App() {
 
   const anyModalOpen = Boolean(composerState || deleteTarget || lightbox || settingsOpen);
 
-  // Arrow keys for desktop page flipping
-  useEffect(() => {
-    if (!isOpen || anyModalOpen || entries.length <= 1) return;
-    function handleKeyDown(e: KeyboardEvent) {
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
-        return;
-      }
-      if (e.key === 'ArrowRight') {
-        setCurrentIndex((idx) => Math.min(entries.length - 1, idx + 1));
-      } else if (e.key === 'ArrowLeft') {
-        setCurrentIndex((idx) => Math.max(0, idx - 1));
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, anyModalOpen, entries.length]);
-
-  // Global paste image to open composer directly
+  // Global paste (single or multiple images!) to open composer directly
   useEffect(() => {
     if (!settings || anyModalOpen) return;
     function handlePaste(e: ClipboardEvent) {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
-      const file = extractImageFromDataTransfer(e.clipboardData);
-      if (file) {
+      const files = extractImagesFromDataTransfer(e.clipboardData);
+      if (files.length > 0) {
         e.preventDefault();
         setIsOpen(true);
-        setComposerState({ mode: 'create', initialFile: file });
+        setComposerState({ mode: 'create', initialFiles: files });
       }
     }
     window.addEventListener('paste', handlePaste);
     return () => window.removeEventListener('paste', handlePaste);
   }, [settings, anyModalOpen]);
 
-  // Global drag & drop onto diary desk
+  // Global drag & drop (single or multiple images!) onto diary desk
   useEffect(() => {
     if (!settings || anyModalOpen) return;
     function handleDragEnter(e: DragEvent) {
@@ -186,12 +169,12 @@ export function App() {
       e.preventDefault();
       dragDepthRef.current = 0;
       setDraggingGlobal(false);
-      const file = extractImageFromDataTransfer(e.dataTransfer);
-      if (file) {
+      const files = extractImagesFromDataTransfer(e.dataTransfer);
+      if (files.length > 0) {
         setIsOpen(true);
-        setComposerState({ mode: 'create', initialFile: file });
+        setComposerState({ mode: 'create', initialFiles: files });
       } else {
-        showToast('Please drop an image file (PNG, JPG, WebP, or GIF).');
+        showToast('Please drop one or more image files (PNG, JPG, WebP, or GIF).');
       }
     }
     window.addEventListener('dragenter', handleDragEnter);
@@ -252,9 +235,11 @@ export function App() {
     await saveSettings(next);
   }
 
-  async function handleSaveEntry(draft: EntryDraft) {
-    const now = new Date().toISOString();
+  async function handleSaveEntries(drafts: EntryDraft[]) {
+    if (drafts.length === 0) return;
+
     if (composerState?.mode === 'edit') {
+      const draft = drafts[0];
       const updated: DiaryEntry = {
         ...composerState.entry,
         date: draft.date,
@@ -263,7 +248,7 @@ export function App() {
         imageMime: draft.imageMime,
         imageWidth: draft.imageWidth,
         imageHeight: draft.imageHeight,
-        updatedAt: now,
+        updatedAt: new Date().toISOString(),
       };
       await saveEntry(updated);
       setRawEntries((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
@@ -272,35 +257,45 @@ export function App() {
       return;
     }
 
-    const created: DiaryEntry = {
-      id: generateId(),
-      date: draft.date,
-      note: draft.note,
-      imageBlob: draft.imageBlob,
-      imageMime: draft.imageMime,
-      imageWidth: draft.imageWidth,
-      imageHeight: draft.imageHeight,
-      createdAt: now,
-      updatedAt: now,
-    };
-    await saveEntry(created);
-    const nextList = [...rawEntries, created];
-    setRawEntries(nextList);
+    const baseTime = Date.now();
+    const createdList: DiaryEntry[] = drafts.map((draft, idx) => {
+      const stamp = new Date(baseTime + idx).toISOString();
+      return {
+        id: generateId(),
+        date: draft.date,
+        note: draft.note,
+        imageBlob: draft.imageBlob,
+        imageMime: draft.imageMime,
+        imageWidth: draft.imageWidth,
+        imageHeight: draft.imageHeight,
+        createdAt: stamp,
+        updatedAt: stamp,
+      };
+    });
+
+    await Promise.all(createdList.map((entry) => saveEntry(entry)));
+    const nextList = [...rawEntries, ...createdList];
     const sortedNext = sortEntries(nextList, settings?.sortOrder ?? 'newest');
-    const newIndex = sortedNext.findIndex((e) => e.id === created.id);
-    if (newIndex >= 0) setCurrentIndex(newIndex);
+    const firstNewIdx = sortedNext.findIndex((e) => e.id === createdList[0].id);
+    if (firstNewIdx >= 0) {
+      targetPageRef.current = Math.floor(firstNewIdx / PAGE_SIZE);
+    }
+
+    setRawEntries(nextList);
     setComposerState(null);
-    showToast('Moment saved to your diary.');
+    showToast(
+      createdList.length === 1
+        ? 'Moment saved to your diary.'
+        : `${createdList.length} moments saved to your diary.`
+    );
   }
 
   async function handleConfirmDelete() {
     if (!deleteTarget) return;
     const id = deleteTarget.id;
     await deleteEntry(id);
-    const nextRaw = rawEntries.filter((e) => e.id !== id);
-    setRawEntries(nextRaw);
+    setRawEntries((prev) => prev.filter((e) => e.id !== id));
     setDeleteTarget(null);
-    setCurrentIndex((idx) => Math.max(0, Math.min(idx, Math.max(0, nextRaw.length - 1))));
     showToast('Moment deleted.');
   }
 
@@ -311,10 +306,11 @@ export function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    const slug = settings.title
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '') || 'your-digital-diary';
+    const slug =
+      settings.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'your-digital-diary';
     a.download = `${slug}-backup-${todayIsoDate()}.json`;
     document.body.appendChild(a);
     a.click();
@@ -326,9 +322,9 @@ export function App() {
   async function handleImportBackup(payload: BackupPayload, mode: 'merge' | 'replace') {
     if (!settings) return;
     const result = await importBackup(payload, mode, settings);
+    targetPageRef.current = 0;
     setSettings(result.settings);
     setRawEntries(result.entries);
-    setCurrentIndex(0);
     showToast(
       mode === 'replace'
         ? `Diary restored with ${result.addedCount} ${result.addedCount === 1 ? 'moment' : 'moments'}.`
@@ -419,16 +415,10 @@ export function App() {
           <OpenNotebook
             theme={theme}
             entries={entries}
-            currentIndex={currentIndex}
-            onNavigate={setCurrentIndex}
+            targetPageRef={targetPageRef}
+            canTurnByKeyboard={!anyModalOpen}
             onAddNew={() => setComposerState({ mode: 'create' })}
-            onZoom={(src, entry) =>
-              setLightbox({
-                src,
-                alt: entry.note || `Moment saved on ${entry.date}`,
-                caption: entry.note || entry.date,
-              })
-            }
+            onZoom={(src, entry) => setLightbox({ src, entry })}
             onEdit={(entry) => setComposerState({ mode: 'edit', entry })}
             onDelete={(entry) => setDeleteTarget(entry)}
           />
@@ -443,7 +433,7 @@ export function App() {
       {draggingGlobal && (
         <div className="drop-overlay" aria-hidden="true">
           <ImagePlus size={44} />
-          <p className="drop-overlay-title">Drop picture to save a moment</p>
+          <p className="drop-overlay-title">Drop pictures to save moments</p>
         </div>
       )}
 
@@ -451,8 +441,8 @@ export function App() {
         <EntryComposer
           mode={composerState.mode}
           initialEntry={composerState.mode === 'edit' ? composerState.entry : undefined}
-          initialFile={composerState.mode === 'create' ? composerState.initialFile : null}
-          onSave={handleSaveEntry}
+          initialFiles={composerState.mode === 'create' ? composerState.initialFiles : null}
+          onSave={handleSaveEntries}
           onClose={() => setComposerState(null)}
         />
       )}
@@ -471,8 +461,9 @@ export function App() {
       {lightbox && (
         <ImageLightbox
           src={lightbox.src}
-          alt={lightbox.alt}
-          caption={lightbox.caption}
+          entry={lightbox.entry}
+          onEdit={(entry) => setComposerState({ mode: 'edit', entry })}
+          onDelete={(entry) => setDeleteTarget(entry)}
           onClose={() => setLightbox(null)}
         />
       )}
